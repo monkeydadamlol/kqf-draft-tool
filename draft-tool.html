@@ -347,10 +347,6 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .st-wrap{overflow-x:auto}
 .st-table{width:100%;border-collapse:collapse;font-size:11px;min-width:760px}
 .st-pos{background:var(--dark3);color:var(--txt);border:1px solid var(--gold-d);border-radius:4px;font-size:10px;padding:1px 3px;cursor:pointer}
-.st-posbar{display:flex;gap:4px;margin:0 0 8px;flex-wrap:wrap}
-.st-posbtn{background:var(--dark3);color:var(--gray-l);border:1px solid var(--line);border-radius:4px;font-size:10px;font-weight:600;padding:3px 10px;cursor:pointer}
-.st-posbtn:hover{border-color:var(--gold-d);color:var(--txt)}
-.st-posbtn.active{background:var(--gold-d);color:var(--dark2);border-color:var(--gold-d)}
 .st-table tr.st-empty td{opacity:.4}
 .st-table th{text-align:center;color:var(--gray-l);font-weight:600;font-size:10px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td{text-align:center;padding:4px 6px;border-bottom:1px solid var(--line)}
@@ -1508,7 +1504,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-01.posbar'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-01.posdrop'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2343,9 +2339,6 @@ let _coworkStats = null   // { flex:{nameKey:{...}}, ranked5:{...}, updated } fr
 let _statsPos = {}        // nameKey -> chosen position on the Stats tab (for players with per-position data)
 function setStatsPos(nameKey, pos) { _statsPos[nameKey] = pos; const el = document.getElementById('roster-cards'); if (el) renderStatsTab(el) }
 window.setStatsPos = setStatsPos
-let _statsPagePos = 'all' // page-level position filter: 'all' | top/jungle/mid/adc/support
-function setStatsPagePos(pos) { _statsPagePos = pos; const el = document.getElementById('roster-cards'); if (el) renderStatsTab(el) }
-window.setStatsPagePos = setStatsPagePos
 // Full, readable column names. Reliable from op.gg collapsed cards: kda/avgK/D/A/kp/csm; the rest
 // (dmg%, gold%, vs%, wards) come from expanding each match. Any field Cowork doesn't send shows "—".
 const STAT_COLS = [['kda', 'KDA'], ['avgK', 'Avg&nbsp;Kills'], ['avgD', 'Avg&nbsp;Deaths'], ['avgA', 'Avg&nbsp;Assists'], ['kp', 'Kill&nbsp;Part&nbsp;%'], ['csm', 'CS&nbsp;/&nbsp;min'], ['dmg', 'Damage&nbsp;%'], ['goldp', 'Gold&nbsp;%'], ['vsp', 'Vision&nbsp;%'], ['wards', 'Wards&nbsp;Placed']]
@@ -2371,25 +2364,24 @@ function renderStatsTab(el) {
     const posKeys = Object.keys(entry).filter(k => ROLE_SET.has(k))
     const byRole = posKeys.length ? entry : { [p.role]: entry }  // flat stats belong to the player's main role
     const avail = Object.keys(byRole).filter(k => ROLE_SET.has(k))
-    const mainRole = avail.includes(p.role) ? p.role      // 'All' view shows each player's most-played position
+    const mainRole = avail.includes(p.role) ? p.role      // default: their most-played position
       : avail.slice().sort((a, b) => ((byRole[b] || {}).games || 0) - ((byRole[a] || {}).games || 0))[0] || p.role
-    const role = _statsPagePos === 'all' ? mainRole : _statsPagePos
+    const role = (_statsPos[p.name] && ROLE_SET.has(_statsPos[p.name])) ? _statsPos[p.name] : mainRole
     const s = byRole[role] || {}                          // {} if they never played the selected position
     const rr = rec[p.name] || { g: 0, w: 0 }
-    const useOverall = _statsPagePos === 'all'            // store-fallback only when showing their main position
-    const g = s.games != null ? s.games : (useOverall ? rr.g : 0)
-    const wr = s.wr != null ? s.wr : (useOverall && rr.g ? Math.round(rr.w / rr.g * 100) : 0)
-    const posCell = ROLE_LABELS[role] || role
+    const g = s.games != null ? s.games : (role === mainRole ? rr.g : 0)   // store-fallback only for their main pos
+    const wr = s.wr != null ? s.wr : (role === mainRole && rr.g ? Math.round(rr.w / rr.g * 100) : 0)
+    const esc = (p.name || '').replace(/'/g, "\\'")
+    const posCell = `<select class="st-pos" onchange="setStatsPos('${esc}',this.value)">${ALL_ROLES.map(r => {
+      const gn = (byRole[r] || {}).games; return `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE_LABELS[r] || r}${gn ? ' (' + gn + ')' : ''}</option>`
+    }).join('')}</select>`
     return `<tr class="${g ? '' : 'st-empty'}"><td class="st-pl">${p.display || p.name}</td><td>${posCell}</td><td>${g || '—'}</td><td class="${g ? wrCls(wr) : ''}">${g ? wr + '%' : '—'}</td>${STAT_COLS.map(([k]) => `<td>${g ? c(s[k]) : '<span class="st-pend">—</span>'}</td>`).join('')}</tr>`
   }).join('')
-  const POS_TABS = [['all', 'All'], ['top', 'Top'], ['jungle', 'Jungle'], ['mid', 'Mid'], ['adc', 'ADC'], ['support', 'Support']]
-  const posBar = POS_TABS.map(([r, l]) => `<button class="st-posbtn${_statsPagePos === r ? ' active' : ''}" onclick="setStatsPagePos('${r}')">${l}</button>`).join('')
   const upd = _coworkStats && _coworkStats.updated ? ' · op.gg ' + new Date(_coworkStats.updated).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
   el.innerHTML = `<div class="st-wrap">
     <div class="st-title">📈 Stats · ${modeLbl} <span class="ec-sub">our recorded games${upd}</span><span class="st-sync" title="Re-pull the latest stats Cowork pushed" onclick="syncCoworkStats()">⟳ Sync from Cowork</span></div>
-    <div class="st-posbar">${posBar}</div>
     <table class="st-table"><thead><tr><th>Player</th><th>Pos</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="st-note">From our recorded ${modeLbl} full-roster games. Use the <b>position selector</b> above to view stats for a specific role — each stat counts <b>only games played in that position</b>. <b>All</b> shows each player at their most-played position. A dimmed row means that player has no recorded games in the selected position. Anything not yet pulled shows "—".</div>
+    <div class="st-note">From our recorded ${modeLbl} full-roster games. Each player's <b>Pos</b> is a dropdown — switch it to see that player's stats <b>for that position only</b> (the number in parentheses is games played there). Defaults to their most-played position; a dimmed row / "—" means no recorded games in the selected position.</div>
   </div>`
   if (_coworkStats == null && _companionPresent) {   // fetch Cowork stats once; refreshed on tab reopen
     _coworkStats = {}
