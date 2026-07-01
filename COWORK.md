@@ -71,6 +71,21 @@ Net: every sync makes the recorded games match op.gg and fills in only the stats
 > **This section is now a FALLBACK.** Only push stats when the Riot pull can't cover something:
 > games missing from Riot's match history (e.g. `opgg-*` backfills), or when Adam says the dev key's
 > been down. The `set-roster-stats` endpoint/format is unchanged; the Riot data just takes priority.
+>
+> **⚠️ RANKED 5's NEEDS THE FULL FIELD SET FROM YOU.** Scrims are custom/tournament games that
+> **never appear in Riot's match-v5**, so the Riot pull finds **0** ranked5 games — everything the
+> ranked5 Stats + Tracker tabs show comes straight from **your** push. That includes `dmg`, `goldp`,
+> `vsp`, and `wards`, which are currently blank ("—"). op.gg has no single "damage %" stat, **but you
+> can compute all four by expanding each ranked5 match** and reading the per-player + team numbers:
+> - **`dmg`** = our player's *Damage to Champions* ÷ (sum of Damage to Champions for all 5 of our
+>   players that game) × 100, averaged over the player's ranked5 games in that position.
+> - **`goldp`** = same, using *Gold Earned*.
+> - **`vsp`** = same, using *Vision Score* (op.gg's match scoreboard has a Vision column). If a match
+>   truly doesn't show Vision Score, compute the share from *Wards Placed* instead and note it.
+> - **`wards`** = average *Wards Placed* per game (raw count).
+>
+> Compute the team total **per game from OUR five players only** (not all 10), then average the shares
+> across the player's ranked5 games. Push them in the same per-position sub-objects (mode `ranked5`).
 
 **Read match-by-match. Full-roster games only. Keep Flex and Ranked 5's separate.**
 - Do NOT use op.gg's champions-page whole-queue aggregate — it includes games without our team.
