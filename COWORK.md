@@ -86,6 +86,13 @@ Net: every sync makes the recorded games match op.gg and fills in only the stats
 >
 > Compute the team total **per game from OUR five players only** (not all 10), then average the shares
 > across the player's ranked5 games. Push them in the same per-position sub-objects (mode `ranked5`).
+>
+> **STATUS (settled with Adam): `dmg` + `wards` + a wards-based `vsp` are enough — DON'T scrape the
+> per-match detail pages.** Featured (op.gg) scoreboards have no Vision column and no per-player gold,
+> so: `vsp` stays a **wards-placed share estimate** (the tool labels the ranked5 Vision% column with a
+> `*` and a footnote so it's clearly an estimate), and `goldp` stays **blank** ("—") for ranked5. The
+> laborious `/matches/<id>` match-detail route is **not worth it** — leave gold%/real-vision% to Riot
+> if q710 ever shows up in match-v5. Keep pushing `dmg`, `vsp` (wards-based), `wards` for ranked5.
 
 **Read match-by-match. Full-roster games only. Keep Flex and Ranked 5's separate.**
 - Do NOT use op.gg's champions-page whole-queue aggregate — it includes games without our team.

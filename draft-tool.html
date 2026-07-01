@@ -1504,7 +1504,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-01.recmatch2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-01.vsplabel'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2422,8 +2422,11 @@ function renderStatsTab(el) {
   const upd = _coworkStats && _coworkStats.updated ? ' · op.gg ' + new Date(_coworkStats.updated).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
   el.innerHTML = `<div class="st-wrap">
     <div class="st-title">📈 Stats · ${modeLbl} <span class="ec-sub">our recorded games${upd}</span><span class="st-sync" title="Re-pull the latest stats Cowork pushed" onclick="syncCoworkStats()">⟳ Sync from Cowork</span></div>
-    <table class="st-table"><thead><tr><th>Player</th><th>Pos</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="st-note">From our recorded ${modeLbl} full-roster games. Each player's <b>Pos</b> is a dropdown — switch it to see that player's stats <b>for that position only</b> (the number in parentheses is games played there). Defaults to their most-played position; a dimmed row / "—" means no recorded games in the selected position.</div>
+    <table class="st-table"><thead><tr><th>Player</th><th>Pos</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([k, l]) => {
+      const est = mode === 'ranked5' && k === 'vsp'   // ranked5 vision% is a wards-placed estimate, not real vision score
+      return `<th${est ? ' title="Ranked 5&apos;s: estimated from wards placed — op.gg has no vision-score column for scrims"' : ''}>${l}${est ? '*' : ''}</th>`
+    }).join('')}</tr></thead><tbody>${rows}</tbody></table>
+    <div class="st-note">From our recorded ${modeLbl} full-roster games. Each player's <b>Pos</b> is a dropdown — switch it to see that player's stats <b>for that position only</b> (the number in parentheses is games played there). Defaults to their most-played position; a dimmed row / "—" means no recorded games in the selected position.${mode === 'ranked5' ? ' <b>Vision&nbsp;%*</b> for Ranked&nbsp;5\'s is <b>estimated from wards placed</b> (op.gg exposes no vision score for scrims), and <b>Gold&nbsp;%</b> isn\'t available (op.gg shows only team-total gold for scrims) — both come from Riot for Flex.' : ''}</div>
   </div>`
   ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })   // fetch once; re-render when it lands
 }
