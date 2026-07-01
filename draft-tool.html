@@ -1504,7 +1504,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-01.posdrop'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-01.recmatch'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2188,13 +2188,23 @@ function renderTracker(el) {
   // (Riot pull + live captures, validated, forever). The team record is the PER-GAME count of
   // these (one W/L per full-roster game — not a sum of individual records), and per-player
   // records credit each roster member only for the games they actually played in this mode.
-  const games = modeGames()
-  const all = { wins: 0, losses: 0, games: games.length, wr: 0 }
-  for (const g of games) g.win ? all.wins++ : all.losses++
-  all.wr = all.games ? Math.round(all.wins / all.games * 100) : 0
+  const games = modeGames()   // store — drives the match-history list below
+  // Team + per-player RECORD comes from the SAME source as the Stats tab so the two always agree:
+  // the Riot match-v5 pull (roster-data.js) when it has games for this mode, else the local store.
+  // Flex → Riot (27g, more than the store's backfills). Ranked 5's scrims are custom/tournament
+  // games absent from match-v5, so Riot has 0 there → fall back to the store (matches Stats' fallback).
+  const tr = teamRecord()
+  const useRiot = tr.games > 0
+  const all = useRiot
+    ? { wins: tr.wins, losses: tr.losses, games: tr.games, wr: tr.wr }
+    : (() => { const a = { wins: 0, losses: 0, games: games.length, wr: 0 }; for (const g of games) g.win ? a.wins++ : a.losses++; a.wr = a.games ? Math.round(a.wins / a.games * 100) : 0; return a })()
   const pRec = {}
-  for (const g of games) for (const k in (g.picks || {})) {
-    const r = pRec[k] = pRec[k] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++
+  if (useRiot) {
+    for (const p of roster) { const r = playerRecord(p.name); pRec[p.name] = { games: r.games, wins: r.wins } }
+  } else {
+    for (const g of games) for (const k in (g.picks || {})) {
+      const r = pRec[k] = pRec[k] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++
+    }
   }
   const cards = roster.map(p => {
     const r = pRec[p.name] || { games: 0, wins: 0 }
