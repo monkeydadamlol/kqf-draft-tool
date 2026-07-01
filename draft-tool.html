@@ -1504,7 +1504,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-01.recmatch'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-01.recmatch2'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2184,6 +2184,7 @@ function modeGames() {
 function renderTracker(el) {
   const modeLbl = mainTab === 'ranked5' ? "Ranked 5's" : 'Flex'
   const wrCls = w => w >= 50 ? 'good' : 'bad'
+  ensureCoworkStats(() => { if (poolView === 'tracker') renderTracker(el) })   // per-player cards use the same stats as Stats tab
   // Individual games — full-roster match history for THIS mode only, from the persistent store
   // (Riot pull + live captures, validated, forever). The team record is the PER-GAME count of
   // these (one W/L per full-roster game — not a sum of individual records), and per-player
@@ -2199,10 +2200,14 @@ function renderTracker(el) {
     ? { wins: tr.wins, losses: tr.losses, games: tr.games, wr: tr.wr }
     : (() => { const a = { wins: 0, losses: 0, games: games.length, wr: 0 }; for (const g of games) g.win ? a.wins++ : a.losses++; a.wr = a.games ? Math.round(a.wins / a.games * 100) : 0; return a })()
   const pRec = {}
-  if (useRiot) {
+  if (useRiot) {                                    // flex: exact per-player wins from the Riot pull
     for (const p of roster) { const r = playerRecord(p.name); pRec[p.name] = { games: r.games, wins: r.wins } }
-  } else {
-    for (const g of games) for (const k in (g.picks || {})) {
+  } else {                                          // ranked5: match the Stats tab (Cowork op.gg per-position)
+    const sr = statsRecords(mainTab === 'ranked5' ? 'ranked5' : 'flex')
+    const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, '')
+    let any = false
+    for (const p of roster) { const r = sr[norm(p.name)]; if (r && r.games) { pRec[p.name] = r; any = true } }
+    if (!any) for (const g of games) for (const k in (g.picks || {})) {   // stats not loaded yet → store
       const r = pRec[k] = pRec[k] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++
     }
   }
@@ -2346,6 +2351,33 @@ function renderPicksBansTab(el) {
 // (kqf_roster_stats, keyed by mode→player) by the Cowork browser-read — shown as "—" until set.
 function rosterStatsOverride() { try { return JSON.parse(localStorage.getItem('kqf_roster_stats')) || {} } catch { return {} } }
 let _coworkStats = null   // { flex:{nameKey:{...}}, ranked5:{...}, updated } from /api/roster-stats (Cowork)
+// Per-player {games, wins} for a mode from the SAME stats source the Stats tab reads
+// (roster-stats.json via _coworkStats + local override), summed across positions. Lets the
+// tracker's per-player cards match Stats exactly when Riot has no games (ranked5 scrims, where
+// op.gg's per-position counts are more accurate than the store's fixed-roster backfills). Keyed
+// by NORMALIZED name. Returns {} until _coworkStats has loaded.
+function statsRecords(mode) {
+  const remote = (_coworkStats && _coworkStats[mode]) || {}, localS = rosterStatsOverride()[mode] || {}
+  const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, '')
+  const N = {}
+  for (const k in remote) N[norm(k)] = remote[k]
+  for (const k in localS) N[norm(k)] = Object.assign({}, N[norm(k)] || {}, localS[k])
+  const ROLE_SET = new Set(ALL_ROLES), out = {}
+  for (const nk in N) {
+    const e = N[nk], posKeys = Object.keys(e).filter(k => ROLE_SET.has(k))
+    let g = 0, w = 0
+    if (posKeys.length) for (const r of posKeys) { const st = e[r] || {}, gg = st.games || 0; g += gg; w += Math.round((st.wr || 0) / 100 * gg) }
+    else { g = e.games || 0; w = Math.round((e.wr || 0) / 100 * g) }
+    out[nk] = { games: g, wins: w }
+  }
+  return out
+}
+// Lazily fetch Cowork's stats (once) so any tab can use them; re-render via cb when they arrive.
+function ensureCoworkStats(cb) {
+  if (_coworkStats != null || !_companionPresent) return
+  _coworkStats = {}
+  fetch('/api/roster-stats', { cache: 'no-store' }).then(r => r.json()).then(d => { _coworkStats = d || {}; cb && cb() }).catch(() => {})
+}
 let _statsPos = {}        // nameKey -> chosen position on the Stats tab (for players with per-position data)
 function setStatsPos(nameKey, pos) { _statsPos[nameKey] = pos; const el = document.getElementById('roster-cards'); if (el) renderStatsTab(el) }
 window.setStatsPos = setStatsPos
@@ -2393,10 +2425,7 @@ function renderStatsTab(el) {
     <table class="st-table"><thead><tr><th>Player</th><th>Pos</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
     <div class="st-note">From our recorded ${modeLbl} full-roster games. Each player's <b>Pos</b> is a dropdown — switch it to see that player's stats <b>for that position only</b> (the number in parentheses is games played there). Defaults to their most-played position; a dimmed row / "—" means no recorded games in the selected position.</div>
   </div>`
-  if (_coworkStats == null && _companionPresent) {   // fetch Cowork stats once; refreshed on tab reopen
-    _coworkStats = {}
-    fetch('/api/roster-stats', { cache: 'no-store' }).then(r => r.json()).then(d => { _coworkStats = d || {}; if (poolView === 'stats') renderStatsTab(el) }).catch(() => {})
-  }
+  ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })   // fetch once; re-render when it lands
 }
 function refreshStatsErrors() { _coworkStats = null }   // re-pull Cowork stats when the Stats tab is reopened
 function syncCoworkStats() {   // force an immediate re-pull of /api/roster-stats without reopening the tab
