@@ -34,6 +34,7 @@ const FLEX_QUEUE = 440;         // Ranked Flex
 const RANKED5_QUEUE = 710;      // Ranked 5's / scrims (op.gg "Featured", tournament draft). NOTE: 2400 = ARAM Mayhem, not this.
 const SOLO_QUEUE = 420;         // Ranked Solo/Duo — for the solo-queue matchup history
 const SOLO_KEY = 'monkeydadam'; // the player Solo Queue mode optimizes for (SOLO_PLAYER in the tool)
+const MATCH_DEPTH = 300;        // how many recent matches/player to scan for full-roster games (paginated, 100/req)
 const POS = { TOP: 'top', JUNGLE: 'jungle', MIDDLE: 'mid', BOTTOM: 'adc', UTILITY: 'support' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const GAP = 800;
@@ -99,9 +100,15 @@ async function main() {
 
   const matchCount = {};
   for (const puuid of Object.keys(puuidToKey)) {
-    const ids = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?count=40`);
-    for (const id of (ids || [])) matchCount[id] = (matchCount[id] || 0) + 1;
-    await sleep(GAP);
+    // Pull deep: last 40 matches often pushes older full-roster games (mixed with solo/aram/normals)
+    // out of the window. Paginate the 100-per-request max up to MATCH_DEPTH so we reach all tracked games.
+    for (let start = 0; start < MATCH_DEPTH; start += 100) {
+      const n = Math.min(100, MATCH_DEPTH - start);
+      const ids = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?start=${start}&count=${n}`);
+      for (const id of (ids || [])) matchCount[id] = (matchCount[id] || 0) + 1;
+      await sleep(GAP);
+      if (!ids || ids.length < n) break;   // ran out of history for this player
+    }
   }
   // a match shared by >=FULL_ROSTER players' lists is a strong full-stack candidate
   const candidates = Object.keys(matchCount).filter(id => matchCount[id] >= FULL_ROSTER);
