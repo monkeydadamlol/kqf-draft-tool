@@ -65,22 +65,23 @@ async function main() {
   // A freshly generated dev key can return 401 for a few seconds while it activates on Riot's
   // side. So retry the whole account resolution a few times before declaring the key bad —
   // this self-heals the "paste a fresh key → 401 → works a minute later" case.
+  const resolved = new Set();   // p.key of accounts already resolved (so retries only re-try stragglers)
   for (let attempt = 1; attempt <= 3; attempt++) {
-    puuidToKey = {}; fails = [];
-    for (const p of ROSTER) {
+    fails = [];
+    for (const p of ROSTER.filter(p => !resolved.has(p.key))) {   // only the ones not resolved yet
       const a = await getJSON(`https://${REGION}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(p.name)}/${encodeURIComponent(p.tag)}`);
-      if (a && a.puuid) { puuidToKey[a.puuid] = p.key; console.log('  ✓', `${p.name}#${p.tag}`); }
+      if (a && a.puuid) { puuidToKey[a.puuid] = p.key; resolved.add(p.key); console.log('  ✓', `${p.name}#${p.tag}`); }
       else { fails.push({ name: `${p.name}#${p.tag}`, status: _lastStatus }); console.log('  ✗', `${p.name}#${p.tag}`, '→ HTTP', _lastStatus); }
       await sleep(GAP);
     }
-    if (Object.keys(puuidToKey).length > 0) break;                 // got at least one → proceed
+    if (fails.length === 0) break;                                // everyone resolved
     const s = (fails[0] && fails[0].status) || 0;
-    if ((s === 401 || s === 403 || s === 429) && attempt < 3) {    // transient / key still activating
-      console.log(`0 puuids (HTTP ${s}) — key may still be activating; retrying in 7s (attempt ${attempt}/3)…`);
+    if ((s === 401 || s === 403 || s === 429) && attempt < 3) {   // transient / key still activating — retry stragglers
+      console.log(`${fails.length} account(s) failed (HTTP ${s}) — key may still be activating; retrying those in 7s (attempt ${attempt}/3)…`);
       await sleep(7000);
       continue;
     }
-    break;
+    break;   // non-transient (e.g. 404 name change) → proceed with whoever resolved
   }
   console.log('resolved', Object.keys(puuidToKey).length, '/', ROSTER.length, 'puuids');
   // A bad/expired key resolves 0 puuids — fail loudly with the ACTUAL reason instead of
