@@ -561,8 +561,13 @@ const PLAYER_PREFS = {
                      exclude: ['Aphelios', 'Zed', 'Aurelion Sol', 'Aurora', 'Zeri', 'Nilah'],   // op.gg shows old games he doesn't actually play
                      style: 'flex ADC — comfortable on most; flexes mid (Ryze/Ziggs) when LP subs' },
   yoitssam:        { signature: ['Thresh'], strong: ['Braum', 'Rell', 'Leona'], playable: ['Rakan'], exclude: ["Vel'Koz"], style: 'engage / catch supports' },
-  // Sub — comes in for ADC; small, focused pool.
-  'lp fisherman':  { signature: ['Smolder', 'Ziggs'], playable: ['Corki', 'Swain'], exclude: ["Kog'Maw", 'Samira'], gated: ['ranked5'], style: 'sub — ADC; gated to pool in Ranked 5s, more flex in Flex' },
+  // Shane — sub; mains ADC but also plays SUPPORT and TOP. Role-keyed so each
+  // role only surfaces his pool for that role. Jayce/Zaahen: likes them, not great → playable.
+  'lp fisherman':  { adc:     { signature: ['Smolder', 'Ziggs'], playable: ['Corki', 'Swain'] },
+                     support: { strong: ['Maokai', 'Rell', 'Nami'] },
+                     top:     { strong: ['Illaoi', 'Maokai', 'Ornn'], playable: ['Jayce', 'Zaahen'] },
+                     exclude: ["Kog'Maw", 'Samira'], gated: ['ranked5'],
+                     style: 'Shane — sub ADC/support/top; gated to pool in Ranked 5s, more flex in Flex' },
   // Kyle (maul me maybe) — flexes MID and SUPPORT.
   'maul me maybe': { mid:     { signature: ['Vex'],   strong: ['Xerath', 'Morgana', 'Zyra', 'Veigar', 'Galio', 'Neeko', 'Zilean', 'Lux', 'Annie'] },
                      support: { signature: ['Braum'], strong: ['Nautilus', 'Zyra', 'Morgana', 'Xerath', 'Galio', 'Neeko', 'Zilean', 'Lux', 'Annie'] },
@@ -1504,7 +1509,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-01.vsplabel'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-02.shaneprefs'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
