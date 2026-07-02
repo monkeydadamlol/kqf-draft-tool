@@ -72,11 +72,15 @@ Net: every sync makes the recorded games match op.gg and fills in only the stats
 > games missing from Riot's match history (e.g. `opgg-*` backfills), or when Adam says the dev key's
 > been down. The `set-roster-stats` endpoint/format is unchanged; the Riot data just takes priority.
 >
-> **⚠️ RANKED 5's NEEDS THE FULL FIELD SET FROM YOU.** Scrims are custom/tournament games that
-> **never appear in Riot's match-v5**, so the Riot pull finds **0** ranked5 games — everything the
-> ranked5 Stats + Tracker tabs show comes straight from **your** push. That includes `dmg`, `goldp`,
-> `vsp`, and `wards`, which are currently blank ("—"). op.gg has no single "damage %" stat, **but you
-> can compute all four by expanding each ranked5 match** and reading the per-player + team numbers:
+> **UPDATE (2026-07-02): the deep Riot pull now covers Ranked 5's too.** The q710 scrims DO appear
+> in match-v5 (the earlier "0 games" was the shallow 40-match window, not the queue) — the pull now
+> scans 300 matches/player and found all 7 scrims with **real** `dmg/goldp/vsp/wards` (true vision
+> score). So ranked5 is Riot-authoritative like Flex, and your ranked5 stat push is **fallback-only**
+> (games missing from Riot history, or key down) — same rule as Flex. The section below documents
+> the fallback computation if you ever need it:
+>
+> **When falling back for ranked5:** op.gg has no single "damage %" stat, **but you
+> can compute the shares by expanding each ranked5 match** and reading the per-player + team numbers:
 > - **`dmg`** = our player's *Damage to Champions* ÷ (sum of Damage to Champions for all 5 of our
 >   players that game) × 100, averaged over the player's ranked5 games in that position.
 > - **`goldp`** = same, using *Gold Earned*.
@@ -87,12 +91,11 @@ Net: every sync makes the recorded games match op.gg and fills in only the stats
 > Compute the team total **per game from OUR five players only** (not all 10), then average the shares
 > across the player's ranked5 games. Push them in the same per-position sub-objects (mode `ranked5`).
 >
-> **STATUS (settled with Adam): `dmg` + `wards` + a wards-based `vsp` are enough — DON'T scrape the
-> per-match detail pages.** Featured (op.gg) scoreboards have no Vision column and no per-player gold,
-> so: `vsp` stays a **wards-placed share estimate** (the tool labels the ranked5 Vision% column with a
-> `*` and a footnote so it's clearly an estimate), and `goldp` stays **blank** ("—") for ranked5. The
-> laborious `/matches/<id>` match-detail route is **not worth it** — leave gold%/real-vision% to Riot
-> if q710 ever shows up in match-v5. Keep pushing `dmg`, `vsp` (wards-based), `wards` for ranked5.
+> **STATUS: resolved by the deep Riot pull (2026-07-02)** — q710 showed up in match-v5 after all, so
+> ranked5 `goldp` + real-vision `vsp` now come from Riot and the wards-based estimate/`*` label only
+> applies if the data ever falls back to an op.gg push. Still **don't scrape `/matches/<id>`** — the
+> settled rule stands: if you must fall back, push `dmg`, `vsp` (wards-based), `wards`, leave `goldp`
+> blank, and the tool will label the estimate.
 
 **Read match-by-match. Full-roster games only. Keep Flex and Ranked 5's separate.**
 - Do NOT use op.gg's champions-page whole-queue aggregate — it includes games without our team.

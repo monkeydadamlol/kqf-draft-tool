@@ -461,7 +461,7 @@ http.createServer(async (req, res) => {
       execFile(process.execPath, ['scripts/refresh-roster.js'],
         // Riot's API has valid certs → keep TLS verification ON for the child (only the
         // LCU needs it relaxed). Key passed as env only; never written to disk.
-        { cwd: ROOT, env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '1', RIOT_KEY: key }, timeout: 180000, maxBuffer: 1 << 20 },
+        { cwd: ROOT, env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '1', RIOT_KEY: key }, timeout: 420000, maxBuffer: 1 << 20 },   // deep pull (300 matches/player) runs 2-4 min — don't kill it early
         (err, stdout, stderr) => {
           if (err) {
             const lines = ((stderr || err.message) || '').toString().trim().split('\n').filter(l => l.trim());
