@@ -31,7 +31,7 @@ The companion runs at **http://localhost:5500** (must be running — it serves t
 | YoitsSam | https://op.gg/summoners/na/YoitsSam-NA1 | support |
 | LP Fisherman | https://op.gg/summoners/na/LP%20Fisherman-NA1 | sub (adc) |
 | Maul Me Maybe | https://op.gg/summoners/na/Maul%20Me%20Maybe-NA1 | sub (mid) |
-| IHateThišGame | https://op.gg/summoners/na/IHateThi%C5%A1Game-NA1 | jungle |
+| IHateThišGame | https://op.gg/summoners/na/IHateThi%C5%A1Game-NA1 | jungle — **Trey's alt** (same human as Teemoboy2011) |
 
 Note the tag on Teemoboy2011 is **Smile**, not NA1. Names with spaces are URL-encoded.
 **IHateThišGame has a special `š`** (not a plain `s`) — searching op.gg for "ihatethisgame" should

@@ -574,6 +574,12 @@ const PLAYER_PREFS = {
                      exclude: ['Katarina', 'Akali', 'Talon', 'Zed', 'Yasuo'], style: 'Kyle — mid/support; mages + engage' },
 }
 const PREF_ROLE_KEYS = ['top', 'jungle', 'mid', 'adc', 'support']
+// Alt accounts: alias → main. Same human, same champion pool — the alias account borrows the
+// main's op.gg pool, seed pool, prefs, and roster-game champ records wherever its own are empty.
+// ihatethisgame (IHateThišGame#NA1) is Trey's (teemoboy2011) alt.
+const ACCOUNT_ALIAS = { 'ihatethisgame': 'teemoboy2011' }
+const aliasKey = n => { const k = String(n || '').toLowerCase(); return ACCOUNT_ALIAS[k] || k }
+for (const alt in ACCOUNT_ALIAS) if (!PLAYER_PREFS[alt] && PLAYER_PREFS[ACCOUNT_ALIAS[alt]]) PLAYER_PREFS[alt] = PLAYER_PREFS[ACCOUNT_ALIAS[alt]]
 // Combo-only picks: low priority UNLESS the partner is on our team (champ name → required ally).
 // e.g. Sona is only a pick for us alongside Seraphine bot — not a standalone comfort.
 const COMBO_PICKS = { 'Sona': 'Seraphine' }
@@ -1420,8 +1426,10 @@ function getActiveDraftOrder() {
 // Each player's pool comes from their ranked MATCH HISTORY (op.gg), pulled
 // server-side into champ-data.js and refreshed daily. Seed is only a last resort.
 function matchHistoryPool(name) {
-  const live = window.OPGG_DATA && window.OPGG_DATA.pools && window.OPGG_DATA.pools[name.toLowerCase()]
-  const pool = (live && live.length) ? live.map(e => ({ ...e })) : seedPoolFor(name)
+  // Own pool first; an alt account with no ranked history borrows its main's (ACCOUNT_ALIAS).
+  const P = (window.OPGG_DATA && window.OPGG_DATA.pools) || {}
+  const live = P[name.toLowerCase()] && P[name.toLowerCase()].length ? P[name.toLowerCase()] : P[aliasKey(name)]
+  const pool = (live && live.length) ? live.map(e => ({ ...e })) : (seedPoolFor(name).length ? seedPoolFor(name) : seedPoolFor(aliasKey(name)))
   return filterExcluded(name, pool)
 }
 // Per-player pools LEARNED from our REAL games (auto-captured drafts): each roster player →
@@ -1509,7 +1517,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-02.newplayer'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-02.treyalt'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2777,8 +2785,14 @@ function rosterBucket(strict) {
 // A player's record on a champ in REAL roster games-together (Riot), or null.
 function rosterGameEntry(playerKey, champId) {
   const b = rosterBucket(false)
-  if (!b || !b.pools || !b.pools[playerKey]) return null
-  return b.pools[playerKey].find(e => e.championId === champId) || null
+  if (!b || !b.pools) return null
+  // Own roster-game record first; an alt account falls back to its main's (same human — a
+  // champ Trey is 4-1 on from his main should vouch for him on the alt too).
+  const own = (b.pools[playerKey] || []).find(e => e.championId === champId)
+  if (own) return own
+  const alias = aliasKey(playerKey)
+  if (alias === playerKey) return null
+  return (b.pools[alias] || []).find(e => e.championId === champId) || null
 }
 // Per-game analysis of our real roster games: champ-pair win records (which two
 // champs win when on our team together). Memoized per data version + mode.
