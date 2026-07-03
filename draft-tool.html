@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.yasflip'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.mirrorfix'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1753,8 +1753,9 @@ async function mergeLiveDrafts() {
     const seen = new Set(), captured = []
     for (const d of caps) { if (!d || d.gameId == null || seen.has(d.gameId)) continue; seen.add(d.gameId); captured.push(d) }
     const merged = [...captured, ...manual]
-    const sig = a => JSON.stringify(a.map(d => (d.gameId != null ? d.gameId : 'm') + ':' + (d.result || '')))
-    if (sig(merged) !== sig(local)) { historyReplace(merged); if (typeof render === 'function') render() }
+    // Compare FULL content, not just id+result — server-side corrections (reordered enemy
+    // picks, enemyRolesVerified) must reach the page even when id/result are unchanged.
+    if (JSON.stringify(merged) !== JSON.stringify(local)) { historyReplace(merged); if (typeof render === 'function') render() }
   } catch { /* companion went away — ignore */ }
 }
 window.startLive = startLive
