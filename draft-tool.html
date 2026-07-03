@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-02.tagfix'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-02.emptypool'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1923,12 +1923,13 @@ async function loadPlayerPool(idx) {
       const sd = await rs.json().catch(() => ({}))
       if (sd && sd.ok && Array.isArray(sd.pool)) {
         const pool = sd.pool.map(c => ({ championId: c.championId, games: c.games, wins: c.wins, winRate: c.winRate })).filter(c => c.championId && c.games > 0)
-        if (pool.length) {
-          roster[idx].pool = pool; roster[idx].poolLoading = false; roster[idx].poolError = null
-          poolCacheSave(p.name, p.opggTag, pool)
-          renderRoster(); render()
-          return
-        }
+        // A successful scout with ZERO champs is a real answer (fresh/unranked account, e.g.
+        // Trey's alt) — accept it instead of falling through to the browser proxy, whose op.gg
+        // API call fails (HTTP 400) and painted an Err on a perfectly-resolved card.
+        roster[idx].pool = pool; roster[idx].poolLoading = false; roster[idx].poolError = null
+        if (pool.length) poolCacheSave(p.name, p.opggTag, pool)
+        renderRoster(); render()
+        return
       }
     }
   } catch (e) { /* no companion / not reachable — fall back to the browser proxy below */ }
