@@ -147,8 +147,12 @@ function parseSession(s) {
   teams[theirSide] = { picks: teamPicks(s.theirTeam), bans: mergeBans(s.bans && s.bans.theirTeamBans, ab.their) };
   const me = (s.myTeam || []).find(c => c.cellId === s.localPlayerCellId);
   const queueId = s.queueId || null;
+  // Full-roster check (same as the capture path): 5 of our accounts on our team → flex/ranked5
+  // buckets; anything else is Adam's solo/partial/other-mode game → the MonkeyDAdam tab.
+  const alliesLive = (s.myTeam || []).map(c => foldName(c.gameName || c.summonerName || '')).filter(Boolean);
+  const liveFull = (s.myTeam || []).length >= 5 && alliesLive.filter(n => ROSTER_NAMES.has(n)).length >= 5;
   return { active: true, ourSide, myRole: me ? (POS2ROLE[me.assignedPosition] || null) : null, teams,
-    queueId, mode: resolveMode(queueId),   // 'flex' | 'ranked5' | null (null = a mode we don't track)
+    queueId, mode: bucketMode(queueId, liveFull), fullRoster: liveFull,   // 'flex' | 'ranked5' | 'adam'
     phase: (s.timer && s.timer.phase) || '',
     // Diagnostics for verifying side/ban detection on a live draft (visible via /api/lcu).
     _debug: { ourSide, localCell: s.localPlayerCellId, myCells, theirCells: (s.theirTeam || []).map(c => c.cellId),
@@ -178,6 +182,18 @@ const DRAFTS_FILE = path.join(ROOT, 'live-drafts.json');
 // NOTE: queueId 2400 is "ARAM: Mayhem" (an event mode), NOT Ranked 5's — do not track it.
 const QUEUE_MODE = { 440: 'flex', 710: 'ranked5' };
 function resolveMode(queueId) { return QUEUE_MODE[queueId] || null; }
+// Which tab/bucket a game belongs to: Ranked 5's (710) and FULL-roster Flex keep their modes;
+// EVERYTHING else on this client (solo/duo, partial-stack flex, normals, ARAM, events, customs)
+// is 'adam' — the MonkeyDAdam tab tracks Adam across all non-full-team games.
+function bucketMode(queueId, fullRoster) {
+  const m = resolveMode(queueId);
+  if (m === 'ranked5') return 'ranked5';
+  if (m === 'flex' && fullRoster) return 'flex';
+  return 'adam';
+}
+// The MonkeyDAdam tab starts FRESH from feature launch (per Adam: no old games/stats pulled) —
+// the match-history safety net only records adam-bucket games newer than this.
+const ADAM_SINCE = '2026-07-03T12:00:00Z';
 // Roster account names (folded) — used to detect a FULL-roster game. Live drafting
 // always runs off MonkeyDAdam's client; teammates' names are visible in champ select.
 // foldName strips diacritics BEFORE lowercasing so accounts like "IHateThišGame" match the
@@ -353,12 +369,14 @@ async function reconcileMatchHistory(a) {
       if (watch.pending && watch.pending.gameId === gid) continue;   // let the live capture (with pick order) win
       const pg = parseGame(g);
       if (!pg) continue;
-      const rMode = resolveMode(pg.queueId);
       // Ranked 5's is ALWAYS a full 5-stack, but Riot strips its match history to only our own
       // player (no teammates/bans) → parseGame can't see a full roster. Still record it (result +
       // our champ) so the record/history are accurate; full draft only comes from the live capture.
+      // Anything that isn't Ranked 5's or full-roster Flex buckets as 'adam' (MonkeyDAdam tab).
+      const rMode = bucketMode(pg.queueId, pg.fullRoster);
+      // Adam-bucket = fresh start: never backfill his old games from match history.
+      if (rMode === 'adam' && (!pg.date || pg.date < ADAM_SINCE)) { watch.savedIds.add(gid); continue; }
       const isR5 = rMode === 'ranked5';
-      if (!rMode || (!pg.fullRoster && !isR5)) { watch.savedIds.add(gid); continue; }   // not Flex/Ranked5, or Flex w/ randoms
       const partial = isR5 && !pg.fullRoster;
       const entry = { gameId: gid, date: pg.date, queueId: pg.queueId, mode: rMode,
         ourSide: pg.ourSide, blue: pg.blue, red: pg.red, result: pg.result, partial,
@@ -394,13 +412,10 @@ async function watchTick() {
       // Game ended.
       const gid = watch.pending.gameId;
       if (gid && watch.savedIds.has(gid)) { watch.pending = null; watch.tries = 0; return; }
-      // Only SAVE Flex/Ranked-5's full-roster games. Skip other modes (normals/bots/etc.) and
-      // games with randoms — the live draft still ran, we just don't record this one.
-      const wMode = resolveMode(watch.pending.queueId);
-      if (!wMode || !watch.pending.fullRoster) {
-        console.log(`skipped capture — ${!wMode ? 'queue ' + watch.pending.queueId + ' not tracked' : 'not a full-roster game'}`);
-        if (gid) watch.savedIds.add(gid); watch.pending = null; watch.tries = 0; return;
-      }
+      // Bucket the game: Ranked 5's / full-roster Flex keep their modes; EVERYTHING else
+      // (solo/duo, partial-stack flex, normals, ARAM, events) saves as 'adam' — the
+      // MonkeyDAdam tab tracks Adam across all non-full-team games.
+      const wMode = bucketMode(watch.pending.queueId, watch.pending.fullRoster);
       // Pull the finished game from match history (retry a few ticks until it lands) — gives
       // W/L AND bans, which the live champ-select may not have exposed (e.g. Ranked 5's).
       const g = await fetchGame(a, gid);

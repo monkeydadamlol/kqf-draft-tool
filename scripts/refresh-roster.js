@@ -35,6 +35,12 @@ const RANKED5_QUEUE = 710;      // Ranked 5's / scrims (op.gg "Featured", tourna
 const SOLO_QUEUE = 420;         // Ranked Solo/Duo — for the solo-queue matchup history
 const SOLO_KEY = 'monkeydadam'; // the player Solo Queue mode optimizes for (SOLO_PLAYER in the tool)
 const MATCH_DEPTH = 300;        // how many recent matches/player to scan for full-roster games (paginated, 100/req)
+const ADAM_DEPTH = 60;          // how many of Adam's recent matches (all queues) feed the MonkeyDAdam bucket
+const ADAM_SINCE_MS = Date.parse('2026-07-03T12:00:00Z');   // MonkeyDAdam tab starts FRESH — no older games/stats
+// Game-mode labels for the MonkeyDAdam bucket — stats are keyed per MODE (not per role).
+// Must match QUEUE_LABELS in draft-tool.html so the Stats tab rows line up.
+const QUEUE_LABELS = { 420: 'Solo/Duo', 440: 'Flex (partial)', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 480: 'Swiftplay', 450: 'ARAM', 720: 'ARAM Clash', 100: 'ARAM', 1700: 'Arena', 1710: 'Arena', 900: 'URF', 1900: 'URF', 2400: 'ARAM Mayhem', 700: 'Clash', 0: 'Custom' };
+const queueLabel = q => QUEUE_LABELS[q] || (q ? 'Other' : 'Custom');
 const POS = { TOP: 'top', JUNGLE: 'jungle', MIDDLE: 'mid', BOTTOM: 'adc', UTILITY: 'support' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const GAP = 800;
@@ -127,6 +133,7 @@ async function main() {
     const pp = mm[k] = mm[k] || {};
     return pp[role] = pp[role] || { games: 0, wins: 0, k: 0, d: 0, a: 0, gold: 0, dmg: 0, vis: 0, wards: 0, cs: 0, mins: 0, teamK: 0, teamGold: 0, teamDmg: 0, teamVis: 0 };
   };
+  const fullTeamIds = new Set();   // matches counted as full-roster flex/ranked5 (excluded from the adam bucket)
   for (const id of candidates) {
     const md = await getMatch(id);
     if (!md || !md.info) continue;
@@ -135,6 +142,7 @@ async function main() {
     for (const p of ps) { const k = puuidToKey[p.puuid]; if (k) (byTeam[p.teamId] = byTeam[p.teamId] || []).push(p); }
     const team = Object.values(byTeam).find(arr => arr.length >= FULL_ROSTER);   // FULL roster on one team
     if (!team) continue;
+    fullTeamIds.add(id);
     queueTally[md.info.queueId] = (queueTally[md.info.queueId] || 0) + 1;
     const mode = modeFor(md.info.queueId);
     const b = bucket(mode);
@@ -216,10 +224,56 @@ async function main() {
     console.log(`solo (${SOLO_KEY}): ${games} ranked-solo games, ${Object.keys(matchups).length} champs with matchups`);
   }
 
+  // ── ADAM bucket (MonkeyDAdam tab): Adam's recent games across ALL queues that are NOT
+  // full-roster Flex or Ranked 5's (solo/duo, partial-stack flex, normals, ARAM, events).
+  // Record + pools + per-position stats, tracked for Adam only.
+  if (soloPuuid) {
+    const bA = bucket('adam');
+    let n = 0;
+    for (let start = 0; start < ADAM_DEPTH; start += 100) {
+      const cnt = Math.min(100, ADAM_DEPTH - start);
+      const ids = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/by-puuid/${soloPuuid}/ids?start=${start}&count=${cnt}`);
+      await sleep(GAP);
+      for (const id of (ids || [])) {
+        if (fullTeamIds.has(id)) continue;                 // counted as full-roster flex/ranked5
+        const md = await getMatch(id);
+        if (!md || !md.info) continue;
+        if (md.info.queueId === RANKED5_QUEUE) continue;   // ranked5 is always the team's
+        const end = md.info.gameEndTimestamp || md.info.gameCreation || 0;
+        if (end < ADAM_SINCE_MS) continue;                 // fresh start — no old games/stats
+        const me = md.info.participants.find(p => p.puuid === soloPuuid);
+        if (!me) continue;
+        n++;
+        bA.record.games++; if (me.win) bA.record.wins++;
+        const pool = bA.pools['monkeydadam'] = bA.pools['monkeydadam'] || {};
+        const c = pool[me.championId] = pool[me.championId] || { championId: me.championId, games: 0, wins: 0 };
+        c.games++; if (me.win) c.wins++;
+        ;(bA.games = bA.games || []).push({ id, win: !!me.win, date: end, picks: { monkeydadam: me.championId }, bans: { our: [], their: [] } });
+        // Stats keyed per GAME MODE (Solo/Duo, ARAM, Arena …) — the MonkeyDAdam Stats tab shows
+        // a row per mode, not per position. Team totals = his 5-man team that game.
+        const mates = md.info.participants.filter(p => p.teamId === me.teamId);
+        const durMin = (md.info.gameDuration || 0) / 60;
+        const g = acc('adam', 'monkeydadam', queueLabel(md.info.queueId));
+        g.games++; if (me.win) g.wins++;
+        g.k += me.kills || 0; g.d += me.deaths || 0; g.a += me.assists || 0;
+        g.gold += me.goldEarned || 0; g.dmg += me.totalDamageDealtToChampions || 0;
+        g.vis += me.visionScore || 0; g.wards += me.wardsPlaced || 0;
+        g.cs += (me.totalMinionsKilled || 0) + (me.neutralMinionsKilled || 0); g.mins += durMin;
+        g.teamK += mates.reduce((s, p) => s + (p.kills || 0), 0);
+        g.teamGold += mates.reduce((s, p) => s + (p.goldEarned || 0), 0);
+        g.teamDmg += mates.reduce((s, p) => s + (p.totalDamageDealtToChampions || 0), 0);
+        g.teamVis += mates.reduce((s, p) => s + (p.visionScore || 0), 0);
+      }
+      if (!ids || ids.length < cnt) break;
+    }
+    console.log(`adam (MonkeyDAdam, non-full-team, all queues): ${n} of last ${ADAM_DEPTH} matches`);
+  }
+
   const payload = {
     generated: new Date().toISOString(),
     flex: shape(bucket('flex')),
     ranked5: shape(bucket('ranked5')),
+    adam: shape(bucket('adam')),   // MonkeyDAdam tab — Adam's non-full-team games, all queues
     other: shape(bucket('other')),
     all: shape(all),
     solo,
@@ -227,7 +281,7 @@ async function main() {
   // Don't clobber good data with an empty pull (transient API issue / key trouble).
   if (all.record.games === 0 && !solo && fs.existsSync(OUT)) { console.error('0 full-roster games and no solo data — keeping existing roster-data.js.'); process.exit(1); }
   fs.writeFileSync(OUT, 'window.ROSTER_DATA = ' + JSON.stringify(payload) + ';\n');
-  for (const m of ['flex', 'ranked5', 'other', 'all'])
+  for (const m of ['flex', 'ranked5', 'adam', 'other', 'all'])
     console.log(`${m}: ${payload[m].record.wins}W-${payload[m].record.games - payload[m].record.wins}L of ${payload[m].record.games}`);
 
   // ── Per-position player stats (Stats tab) from real Riot participant data → roster-stats.json.
@@ -237,7 +291,7 @@ async function main() {
     const STATS_OUT = path.resolve(__dirname, '..', 'roster-stats.json');
     let existing = {}; try { existing = JSON.parse(fs.readFileSync(STATS_OUT, 'utf8')); } catch {}
     let wrote = 0;
-    for (const mode of ['flex', 'ranked5']) {
+    for (const mode of ['flex', 'ranked5', 'adam']) {   // adam = per-GAME-MODE keys, not roles
       existing[mode] = existing[mode] || {};
       const agg = statsAgg[mode] || {};
       for (const k in agg) {

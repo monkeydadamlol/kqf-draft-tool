@@ -348,6 +348,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .st-table{width:100%;border-collapse:collapse;font-size:11px;min-width:760px}
 .st-pos{background:var(--dark3);color:var(--txt);border:1px solid var(--gold-d);border-radius:4px;font-size:10px;padding:1px 3px;cursor:pointer}
 .st-table tr.st-empty td{opacity:.4}
+.rg-qtype{font-size:9px;font-weight:700;color:var(--gold-l);border:1px solid var(--gold-d);border-radius:3px;padding:1px 6px;margin-right:6px;white-space:nowrap}
 .st-table th{text-align:center;color:var(--gray-l);font-weight:600;font-size:10px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td{text-align:center;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td.st-pl{text-align:left;font-weight:700;color:var(--gold-l)}
@@ -411,6 +412,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
   <div class="main-tabs">
     <div class="main-tab active" onclick="switchMainTab('flex')">Flex Queue</div>
     <div class="main-tab" onclick="switchMainTab('ranked5')">Ranked 5's</div>
+    <div class="main-tab" onclick="switchMainTab('adam')" title="Adam's games without the full team — solo/duo, partial-stack flex, normals, ARAM. Tracks only MonkeyDAdam.">MonkeyDAdam</div>
     <div class="main-tab" onclick="switchMainTab('practice')" title="Sandbox — mess around with drafts. Never auto-pulls or affects stats.">Practice</div>
   </div>
   <div class="hdr-actions">
@@ -1376,7 +1378,11 @@ const META = {
 
 // ── App state ──────────────────────────────────────────────────────────────
 let CHAMPS = {}, CHAMP_LIST = [], TIER_DATA = {}, NAME_ID = {}
-let mainTab = 'flex'   // flex | ranked5 (Solo Queue tab removed — roster drafts only)
+let mainTab = 'flex'   // flex | ranked5 | adam (MonkeyDAdam — Adam's non-full-team games) | practice
+// The store/stats bucket + label for the current tab. 'adam' = any game without the full
+// flex/ranked5 team (solo/duo, partial-stack flex, normals, ARAM) — tracks only MonkeyDAdam.
+function modeKey() { return mainTab === 'ranked5' ? 'ranked5' : mainTab === 'adam' ? 'adam' : 'flex' }
+function modeLabel() { return mainTab === 'ranked5' ? "Ranked 5's" : mainTab === 'adam' ? 'MonkeyDAdam' : 'Flex' }
 let sugTab  = 'picks'
 let roleFilter = ''
 let bansEnabled   = false   // solo/flex only — ranked5 always has bans
@@ -1389,6 +1395,13 @@ let poolView = 'opgg'       // roster card pool source: 'opgg' (soloq) | 'draftt
 // Solo Queue mode: personal pick helper for one roster member
 const SOLO_PLAYER = 'monkeydadam'
 let soloRole = 'adc'        // the role that player is on this game
+let _liveQueueId = null     // queueId of the live champ select (set by applyLiveDraft)
+// Queues with no strategic draft (random/rotating pools) — suggestions rank by WIN RATE + Adam's
+// pool comfort instead of lane/comp logic. ARAM family + Arena + URF-likes.
+const ARAMISH_QUEUES = new Set([100, 450, 720, 900, 1300, 1700, 1710, 1900, 2400])
+// Human label for a queueId — shown on the MonkeyDAdam tab so each game says what type it was.
+const QUEUE_LABELS = { 420: 'Solo/Duo', 440: 'Flex (partial)', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 480: 'Swiftplay', 450: 'ARAM', 720: 'ARAM Clash', 100: 'ARAM', 1700: 'Arena', 1710: 'Arena', 900: 'URF', 1900: 'URF', 2400: 'ARAM Mayhem', 710: "Ranked 5's", 700: 'Clash', 0: 'Custom' }
+const queueLabel = q => QUEUE_LABELS[q] || (q ? 'Other' : 'Custom')
 let soloSide = 'red'        // which side new clicks fill: 'blue'=your team, 'red'=enemy
 // Which champion tags are relevant to each role (for solo recommendations)
 const ROLE_TAGS = {
@@ -1507,14 +1520,14 @@ function applyViewLayout() {
 // The Flex / Ranked 5's pool tab is labelled to match the current mode.
 function syncPoolTabLabels() {
   const d = document.getElementById('pv-draft')
-  if (d) d.textContent = mainTab === 'ranked5' ? "Ranked 5's" : 'Flex'
+  if (d) d.textContent = modeLabel()
 }
 // ── Riot key refresh reminder ───────────────────────────────────────────────
 function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.xermid'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.adamtab'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1613,6 +1626,8 @@ function applyLiveDraft(s) {
   // names land on the correct side. Without this, names stamp on the old side → the board flips.
   if (s.ourSide && s.ourSide !== mySide) { mySide = s.ourSide; syncSideButtons() }
   if (s.mode !== mainTab) switchMainTab(s.mode)         // follow the live game's mode (sets the right draft order)
+  _liveQueueId = s.queueId || null                      // which queue we're drafting for (tailors adam-tab suggestions)
+  if (mainTab === 'adam' && s.myRole && ALL_ROLES.includes(s.myRole)) soloRole = s.myRole   // Adam's live role drives his suggestions
   applyRosterToTeam()                                   // place our roster names/roles on OUR (now correct) side
   for (const side of ['blue', 'red']) {
     DS[side].picks = [null, null, null, null, null]
@@ -2048,13 +2063,19 @@ window.setPlayerTag = setPlayerTag
 function switchMainTab(tab) {
   mainTab = tab
   document.querySelectorAll('.main-tab').forEach((el,i)=>{
-    const tabs = ['flex','ranked5','practice']
+    const tabs = ['flex','ranked5','adam','practice']
     el.classList.toggle('active', tabs[i]===tab)
   })
   // Practice = isolated sandbox: hide the data/pool view tabs, show the practice toolbar.
   const isPractice = tab === 'practice'
   document.getElementById('pool-view-select')?.classList.toggle('hidden', isPractice)
   document.getElementById('practice-bar')?.classList.toggle('hidden', !isPractice)
+  // Blue/Red side selection is MANUAL-ONLY (Practice): live drafts auto-detect our side.
+  document.getElementById('side-select')?.classList.toggle('hidden', !isPractice)
+  // MonkeyDAdam tab: no enemy-champ / picks&bans tracking — hide those views.
+  document.getElementById('pv-enemy')?.classList.toggle('hidden', tab === 'adam')
+  document.getElementById('pv-picksbans')?.classList.toggle('hidden', tab === 'adam')
+  if (tab === 'adam' && (poolView === 'enemy' || poolView === 'picksbans')) poolView = 'tracker'
   const strip = document.getElementById('roster-strip')
   if (tab==='solo') {
     strip.classList.remove('visible')
@@ -2144,8 +2165,9 @@ function renderRoster() {
 
   // Display in fixed role order (top→jungle→mid→adc→support); active players first, benched
   // after. Keep each card's ORIGINAL roster index for the click handlers.
+  // MonkeyDAdam tab: no roster — just Adam's account card.
   const roleOrder = { top: 0, jungle: 1, mid: 2, adc: 3, support: 4 }
-  const ordered = roster.map((p, i) => [p, i]).sort((a, b) => {
+  const ordered = roster.map((p, i) => [p, i]).filter(([p]) => mainTab !== 'adam' || p.name === 'monkeydadam').sort((a, b) => {
     const aw = a[0].active ? 0 : 1, bw = b[0].active ? 0 : 1
     return aw - bw || (roleOrder[a[0].role] ?? 9) - (roleOrder[b[0].role] ?? 9)
   })
@@ -2200,7 +2222,7 @@ function renderRoster() {
       </div>
       ${topPool.length ? `<div class="pc-pool">${poolIcons}</div>` : ''}
       ${emptyDraftView
-        ? `<div style="color:var(--gray-l);font-size:8px;margin-top:3px">no full-roster ${mainTab === 'ranked5' ? "Ranked 5's" : 'Flex'} games yet</div>`
+        ? `<div style="color:var(--gray-l);font-size:8px;margin-top:3px">no full-roster ${modeLabel()} games yet</div>`
         : p.poolError && !p.pool.length
           ? `<div style="color:var(--red);font-size:9px;margin-top:3px" title="${p.poolError}">⚠ ${p.poolError.slice(0,30)}</div>`
           : isSeed
@@ -2253,13 +2275,13 @@ function captureToGame(d) {
 // first — so captured games (e.g. Ranked 5's, before any Riot re-pull) show in the Tracker.
 function modeGames() {
   const s = ingestGames()
-  const m = s[mainTab === 'ranked5' ? 'ranked5' : 'flex'] || {}
+  const m = s[modeKey()] || {}
   return Object.entries(m)
-    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
+    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
 }
 function renderTracker(el) {
-  const modeLbl = mainTab === 'ranked5' ? "Ranked 5's" : 'Flex'
+  const modeLbl = modeLabel()
   const wrCls = w => w >= 50 ? 'good' : 'bad'
   ensureCoworkStats(() => { if (poolView === 'tracker') renderTracker(el) })   // per-player cards use the same stats as Stats tab
   // Individual games — full-roster match history for THIS mode only, from the persistent store
@@ -2280,7 +2302,7 @@ function renderTracker(el) {
   if (useRiot) {                                    // flex: exact per-player wins from the Riot pull
     for (const p of roster) { const r = playerRecord(p.name); pRec[p.name] = { games: r.games, wins: r.wins } }
   } else {                                          // ranked5: match the Stats tab (Cowork op.gg per-position)
-    const sr = statsRecords(mainTab === 'ranked5' ? 'ranked5' : 'flex')
+    const sr = statsRecords(modeKey())
     const norm = k => String(k).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
     let any = false
     for (const p of roster) { const r = sr[norm(p.name)]; if (r && r.games) { pRec[p.name] = r; any = true } }
@@ -2288,7 +2310,23 @@ function renderTracker(el) {
       const r = pRec[k] = pRec[k] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++
     }
   }
-  const cards = roster.map(p => {
+  // The MonkeyDAdam tab tracks ONLY Adam — cards are PER GAME MODE (Solo/Duo, ARAM, Arena,
+  // Normal, partial Flex …), each with its own W/L, and match-history rows say the game type.
+  const shown = mainTab === 'adam' ? roster.filter(p => p.name === 'monkeydadam') : roster
+  let cards
+  if (mainTab === 'adam') {
+    const byQ = {}
+    for (const g of games) { const l = queueLabel(g.q); const r = byQ[l] = byQ[l] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++ }
+    cards = Object.entries(byQ).sort((a, b) => b[1].games - a[1].games).map(([lbl, r]) => {
+      const losses = r.games - r.wins, wr = Math.round(r.wins / r.games * 100)
+      return `<div class="track-card">
+        <div class="track-name" title="${lbl}">${lbl}</div>
+        <div class="track-role">MonkeyDAdam</div>
+        <div class="track-rec"><b>${r.wins}-${losses}</b> <span class="${wrCls(wr)}">${wr}%</span></div>
+        <div class="track-sub">${r.games} game${r.games !== 1 ? 's' : ''}</div>
+      </div>`
+    }).join('')
+  } else cards = shown.map(p => {
     const r = pRec[p.name] || { games: 0, wins: 0 }
     const losses = r.games - r.wins, wr = r.games ? Math.round(r.wins / r.games * 100) : 0
     return `<div class="track-card ${p.active ? '' : 'out'}">
@@ -2299,7 +2337,8 @@ function renderTracker(el) {
     </div>`
   }).join('')
   const gamesHtml = games.slice(0, 10).map(g => {
-    const champs = roster.filter(p => g.picks[p.name]).map(p => {
+    const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span>` : ''
+    const champs = shown.filter(p => g.picks[p.name]).map(p => {
       const c = CHAMPS[g.picks[p.name]]
       return c ? `<img class="rg-champ" src="${c.img}" title="${(p.display || p.name)}: ${c.name}" alt="${c.name}"/>` : ''
     }).join('')
@@ -2309,7 +2348,7 @@ function renderTracker(el) {
     const bansHtml = ourBans.length
       ? `<span class="rg-bans"><span class="rg-bans-lbl">BANS</span>${ourBans.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="Ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
       : ''
-    return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span><span class="rg-champs">${champs}</span>${bansHtml}</div>`
+    return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}<span class="rg-champs">${champs}</span>${bansHtml}</div>`
   }).join('')
   el.innerHTML = `<div class="tracker">
     <div class="track-team">
@@ -2364,8 +2403,8 @@ function assignEnemyRoles(g, fix) {
 // ── Enemy Champions tab — running W/L vs each enemy champion we've faced, grouped by the role it
 // PLAYED. Live games use the draft position; backfilled games use the manual fix above. Per mode.
 function renderEnemyTab(el) {
-  const modeLbl = mainTab === 'ranked5' ? "Ranked 5's" : 'Flex'
-  const m = ingestGames()[mainTab === 'ranked5' ? 'ranked5' : 'flex'] || {}
+  const modeLbl = modeLabel()
+  const m = ingestGames()[modeKey()] || {}
   const fix = enemyRoleFix()
   const byRole = { top: {}, jungle: {}, mid: {}, adc: {}, support: {}, other: {} }
   let gamesWithData = 0
@@ -2399,8 +2438,8 @@ function renderEnemyTab(el) {
 }
 // ── Picks & Bans tab — our pick counts (per role) + ban counts for this mode. Forever-counting.
 function renderPicksBansTab(el) {
-  const modeLbl = mainTab === 'ranked5' ? "Ranked 5's" : 'Flex'
-  const m = ingestGames()[mainTab === 'ranked5' ? 'ranked5' : 'flex'] || {}
+  const modeLbl = modeLabel()
+  const m = ingestGames()[modeKey()] || {}
   const roleOf = {}; for (const p of roster) roleOf[p.name] = p.role
   const banCount = {}, pickByRole = { top: {}, jungle: {}, mid: {}, adc: {}, support: {}, other: {} }, allChamps = new Set()
   let games = 0
@@ -2485,8 +2524,9 @@ window.setStatsPos = setStatsPos
 const STAT_COLS = [['kda', 'KDA'], ['avgK', 'Avg&nbsp;Kills'], ['avgD', 'Avg&nbsp;Deaths'], ['avgA', 'Avg&nbsp;Assists'], ['kp', 'Kill&nbsp;Part&nbsp;%'], ['csm', 'CS&nbsp;/&nbsp;min'], ['dmg', 'Damage&nbsp;%'], ['goldp', 'Gold&nbsp;%'], ['vsp', 'Vision&nbsp;%'], ['wards', 'Wards&nbsp;Placed']]
 function renderStatsTab(el) {
   el.style.display = 'block'
-  const mode = mainTab === 'ranked5' ? 'ranked5' : 'flex', modeLbl = mode === 'ranked5' ? "Ranked 5's" : 'Flex'
+  const mode = modeKey(), modeLbl = modeLabel()
   const m = ingestGames()[mode] || {}
+  if (mode === 'adam') { renderAdamStats(el, m); return }
   const rec = {}
   for (const g of Object.values(m)) for (const k in (g.picks || {})) { const r = rec[k] = rec[k] || { g: 0, w: 0 }; r.g++; if (g.win) r.w++ }
   const remote = (_coworkStats && _coworkStats[mode]) || {}, local = rosterStatsOverride()[mode] || {}
@@ -2500,7 +2540,7 @@ function renderStatsTab(el) {
   const wrCls = w => w >= 50 ? 'good' : 'bad'
   const c = v => (v == null || v === '') ? '<span class="st-pend">—</span>' : v
   const ROLE_SET = new Set(ALL_ROLES)
-  const rows = roster.map(p => {
+  const rows = (mode === 'adam' ? roster.filter(p => p.name === 'monkeydadam') : roster).map(p => {
     const entry = statOf(p.name)                          // merged remote+local; per-position OR flat
     const posKeys = Object.keys(entry).filter(k => ROLE_SET.has(k))
     const byRole = posKeys.length ? entry : { [p.role]: entry }  // flat stats belong to the player's main role
@@ -2530,6 +2570,32 @@ function renderStatsTab(el) {
     <div class="st-note">From our recorded ${modeLbl} full-roster games. Each player's <b>Pos</b> is a dropdown — switch it to see that player's stats <b>for that position only</b> (the number in parentheses is games played there). Defaults to their most-played position; a dimmed row / "—" means no recorded games in the selected position.${mode === 'ranked5' && !(_coworkStats && _coworkStats.source === 'riot-match-v5') ? ' <b>Vision&nbsp;%*</b> for Ranked&nbsp;5\'s is <b>estimated from wards placed</b> (op.gg exposes no vision score for scrims), and <b>Gold&nbsp;%</b> isn\'t available (op.gg shows only team-total gold for scrims) — both come from Riot for Flex.' : ''}</div>
   </div>`
   ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })   // fetch once; re-render when it lands
+}
+// MonkeyDAdam Stats: one row PER GAME MODE (Solo/Duo, ARAM, Arena, Normal, partial Flex …).
+// Games/W-L come from the recorded store (fresh start 2026-07-03 — no old backfill); the stat
+// columns come from the Riot pull's adam bucket (roster-stats.json adam.monkeydadam, keyed by
+// mode label), same fields as the team tabs.
+function renderAdamStats(el, m) {
+  const remote = ((_coworkStats && _coworkStats.adam) || {})['monkeydadam'] || {}
+  const rec = {}
+  for (const g of Object.values(m)) { const l = queueLabel(g.q); const r = rec[l] = rec[l] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++ }
+  const labels = [...new Set([...Object.keys(rec), ...Object.keys(remote)])].sort((a, b) => ((rec[b] || {}).games || 0) - ((rec[a] || {}).games || 0))
+  const c = v => (v == null || v === '') ? '<span class="st-pend">—</span>' : v
+  const wrCls = w => w >= 50 ? 'good' : 'bad'
+  const rows = labels.map(l => {
+    const s = remote[l] || {}
+    const r = rec[l] || { games: 0, wins: 0 }
+    const g = r.games || s.games || 0
+    const wr = r.games ? Math.round(r.wins / r.games * 100) : (s.wr || 0)
+    return `<tr class="${g ? '' : 'st-empty'}"><td class="st-pl">${l}</td><td>${g || '—'}</td><td class="${g ? wrCls(wr) : ''}">${g ? wr + '%' : '—'}</td>${STAT_COLS.map(([k]) => `<td>${c(s[k])}</td>`).join('')}</tr>`
+  }).join('')
+  el.innerHTML = `<div class="st-wrap">
+    <div class="st-title">📈 Stats · MonkeyDAdam <span class="ec-sub">per game mode · fresh start 7/3</span></div>
+    <table class="st-table"><thead><tr><th>Game Mode</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+    ${labels.length ? '' : '<div class="empty-msg">No games recorded yet — play anything (solo/duo, ARAM, normals, partial-stack flex) with the companion running and it counts from now.</div>'}
+    <div class="st-note">Tracks <b>MonkeyDAdam only</b>, split by game mode. Games/record count live as you play; detailed stats fill in on each Riot key refresh. Started fresh 2026-07-03 — no old games pulled.</div>
+  </div>`
+  ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })
 }
 function refreshStatsErrors() { _coworkStats = null }   // re-pull Cowork stats when the Stats tab is reopened
 function syncCoworkStats() {   // force an immediate re-pull of /api/roster-stats without reopening the tab
@@ -2627,6 +2693,8 @@ function applyRosterToTeam() {
   DS[us].roles = [...ALL_ROLES]
   DS[us].names = ALL_ROLES.map(r => {
     const p = roster.find(pp => pp.active && pp.role === r)
+    // MonkeyDAdam tab: teammates are randoms — only Adam's name goes on the board.
+    if (mainTab === 'adam') return (p && p.name === 'monkeydadam') ? (p.display || p.name) : ''
     return p ? (p.display || p.name) : ''
   })
   DS[them].names = Array(5).fill('')
@@ -2857,7 +2925,7 @@ function getUsedIds() {
 // a fallback to the combined "all" bucket so suggestions still benefit pre-launch.
 function rosterBucket(strict) {
   const rd = window.ROSTER_DATA; if (!rd) return null
-  const mode = mainTab === 'ranked5' ? 'ranked5' : 'flex'
+  const mode = modeKey()
   if (rd[mode] && rd[mode].record && rd[mode].record.games) return rd[mode]
   if (strict) return rd[mode] || null            // display: stay mode-specific (may be empty)
   return rd.all && rd.all.record.games ? rd.all : (rd[mode] || null)
@@ -3403,15 +3471,14 @@ const GAMES_KEY = 'kqf_games_v6'   // v6: store per-game live flag (so backfills
 const numId = id => String(id == null ? '' : id).replace(/^[A-Za-z]+\d+_/, '')
 function ingestGames() {
   let s; try { s = JSON.parse(localStorage.getItem(GAMES_KEY)) } catch {}
-  s = s || {}; s.flex = s.flex || {}; s.ranked5 = s.ranked5 || {}
+  s = s || {}; s.flex = s.flex || {}; s.ranked5 = s.ranked5 || {}; s.adam = s.adam || {}
   let changed = false
   // Games come ONLY from live captures (the draft auto-saves when the game completes). No client
   // history pull — it's a running update as games are played; op.gg is used to verify/fill stats.
   // Fingerprint = sorted our-champ-ids + day; collapses the same match arriving under a real Riot
   // gameId (live capture) and a synthetic id (Cowork op.gg backfill) into one store row.
   const fpOf = (picks, date) => Object.values(picks || {}).filter(Boolean).map(String).sort().join(',') + '|' + String(date || '').slice(0, 10)
-  for (const mode of ['flex', 'ranked5']) {
-    const wantQ = mode === 'ranked5' ? 710 : 440   // 710 = Ranked 5's/scrims (op.gg "Featured"); 2400 is ARAM Mayhem
+  for (const mode of ['flex', 'ranked5', 'adam']) {
     const seenFp = new Set(Object.values(s[mode]).map(g => fpOf(g.picks, g.date)))
     for (const d of historyLoad()) {
       const k = numId(d.gameId)
@@ -3419,7 +3486,12 @@ function ingestGames() {
       // Store each enemy champ WITH the role it played (from the draft's slot order), so the Enemy
       // Champions tab groups by the role actually played in our games, not the champ's meta role.
       const enemyOf = () => (eside.picks || []).map((n, idx) => { const cid = NAME_ID[n]; return cid ? { cid, role: (eside.roles && eside.roles[idx]) || ALL_ROLES[idx] || null } : null }).filter(Boolean)
-      if (d.queueId !== wantQ || !k) continue
+      // Which bucket this entry belongs to: the companion tags mode on every entry ('flex' =
+      // full-roster 440, 'ranked5' = 710, 'adam' = anything else — solo/partial/other queues).
+      // queueId alone can't distinguish: a partial-stack flex game is ALSO queueId 440 but is
+      // Adam's, not the team's. Old entries predating the tag fall back to queueId.
+      const em = d.mode || (d.queueId === 710 ? 'ranked5' : d.queueId === 440 ? 'flex' : null)
+      if (em !== mode || !k) continue
       // A game can get its enemy roles VERIFIED — or RE-corrected — after it was first ingested
       // (Adam/Cowork fix the slot order on the server entry). Re-sync the stored row whenever the
       // verified roles differ from what we hold, so corrections always propagate.
@@ -3434,13 +3506,14 @@ function ingestGames() {
         // role-ordered gets fixed), so Picks & Bans re-buckets to the role actually played.
         const rl = captureToGame(d).roles
         if (Object.keys(rl || {}).length && JSON.stringify(rl) !== JSON.stringify(s[mode][k].roles || null)) { s[mode][k].roles = rl; changed = true }
+        if (s[mode][k].q == null && d.queueId != null) { s[mode][k].q = d.queueId; changed = true }   // backfill queue type
         continue
       }
       if (d.result !== 'win' && d.result !== 'loss') continue
       const g = captureToGame(d)
       const fp = fpOf(g.picks, d.date)
       if (fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
-      s[mode][k] = { win: d.result === 'win', date: d.date, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
+      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
   }
@@ -3450,7 +3523,7 @@ function ingestGames() {
 // Per-player champ pool from the persistent store for the CURRENT mode (full-roster games only:
 // Riot pull + live captures). Powers the renamed Flex / Ranked 5's pool view.
 function storePool(nameKey) {
-  const s = ingestGames(), m = s[mainTab === 'ranked5' ? 'ranked5' : 'flex'] || {}, by = {}
+  const s = ingestGames(), m = s[modeKey()] || {}, by = {}
   for (const g of Object.values(m)) {
     const cid = g.picks && g.picks[nameKey]; if (cid == null) continue
     const e = by[cid] = by[cid] || { championId: cid, games: 0, wins: 0 }; e.games++; if (g.win) e.wins++
@@ -3670,13 +3743,13 @@ function importData(input) {
 window.exportData = exportData; window.importData = importData
 // Which mode the Draft History modal shows — follows the current main tab (Flex and Ranked 5's
 // histories are SEPARATE; other tabs show everything).
-function historyModalMode() { return mainTab === 'ranked5' ? 'ranked5' : mainTab === 'flex' ? 'flex' : null }
+function historyModalMode() { return mainTab === 'ranked5' ? 'ranked5' : mainTab === 'flex' ? 'flex' : mainTab === 'adam' ? 'adam' : null }
 function openHistory() {
   document.getElementById('history-modal').classList.remove('hidden')
   document.getElementById('history-save-panel').classList.add('hidden')
   document.getElementById('history-view-panel').classList.remove('hidden')
   const mode = historyModalMode()
-  document.getElementById('hist-modal-title').textContent = 'DRAFT HISTORY' + (mode ? " · " + (mode === 'ranked5' ? "RANKED 5'S" : 'FLEX') : '')
+  document.getElementById('hist-modal-title').textContent = 'DRAFT HISTORY' + (mode ? " · " + (mode === 'ranked5' ? "RANKED 5'S" : mode === 'adam' ? 'MONKEYDADAM' : 'FLEX') : '')
   renderHistoryList()
 }
 
@@ -3803,6 +3876,14 @@ function getSuggestions() {
 
   // Solo Queue: recommend from one player's own pool for their role
   if (mainTab === 'solo') return getSoloSuggestions(ourPicks, theirPicks, used)
+
+  // MonkeyDAdam tab: suggestions tailored to the LIVE game's queue.
+  // ARAM/Arena/URF (no strategic draft) → rank by win rate blended with Adam's pool comfort.
+  // Any draft mode (solo/duo, partial flex, normals) → Adam-focused pool suggestions for his role.
+  if (mainTab === 'adam') {
+    if (ARAMISH_QUEUES.has(_liveQueueId)) return getAramSuggestions(used)
+    return getSoloSuggestions(ourPicks, theirPicks, used)
+  }
 
   // PICK suggestions are for whoever is on the clock (default: us). Bans always
   // protect OUR draft, so they stay in our perspective regardless.
@@ -4269,6 +4350,48 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   assignRelativeVerdicts(list)
   if (list.length) list[0].best = true
   return { picks: list.slice(0, 8), bans: [], roles: [soloRole] }
+}
+
+// ARAM / Arena / URF suggestions (MonkeyDAdam tab): no lanes to win — rank every champ by
+// current meta WIN RATE blended with Adam's own pool (his games + win rate) and his pref tiers,
+// so comfort picks he actually plays outrank raw meta.
+function getAramSuggestions(used) {
+  const me = roster.find(p => p.name === SOLO_PLAYER)
+  const poolBy = {}; for (const e of (me?.pool || [])) poolBy[e.championId] = e
+  const label = queueLabel(_liveQueueId)
+  const prefBoost = cid => {
+    for (const r of [null, ...PREF_ROLE_KEYS]) {
+      const t = prefTier(SOLO_PLAYER, cid, r)
+      if (t === 'signature') return .22
+      if (t === 'strong') return .15
+      if (t === 'playable') return .08
+    }
+    return 0
+  }
+  const picks = []
+  for (const c of CHAMP_LIST) {
+    if (used.has(c.id)) continue
+    const cr = champRoles(c.id)
+    const roles = cr.size ? [...cr] : [primaryRole(c.id)].filter(Boolean)
+    let meta = 0
+    for (const r of roles) { const m = metaForRole(c.id, r); if (m && m.score > meta) meta = m.score }
+    const e = poolBy[c.id]
+    const fam = e ? Math.min(1, (e.games / 20) * 0.6 + ((e.winRate || 0) / 100) * 0.4) : 0
+    const pb = prefBoost(c.id)
+    const score = meta * 0.45 + fam * 0.40 + pb
+    const bits = []
+    if (e && e.games) bits.push(`${e.winRate}% over ${e.games} of your games`)
+    if (pb >= .15) bits.push('a comfort pick you vouch for')
+    else if (pb > 0) bits.push('in your playable pool')
+    picks.push({ id: c.id, score: Math.max(0, Math.round(score * 100)),
+      reason: `${label}: strong current win rate${bits.length ? ' + ' + bits.join(', ') : ''}.`,
+      sub: e && e.games ? `${e.winRate}% · ${e.games}g (you)` : 'meta win rate' })
+  }
+  picks.sort((a, b) => b.score - a.score)
+  const list = picks.slice(0, 10)
+  assignRelativeVerdicts(list)
+  if (list.length) list[0].best = true
+  return { picks: list, bans: [], roles: [] }
 }
 
 // ── Render ────────────────────────────────────────────────────────────────
