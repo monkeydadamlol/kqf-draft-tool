@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.pinboth'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.gameroles'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1778,10 +1778,11 @@ function teamRecord() {
 // comes straight from the persistent game store via modeGames(), so it always reflects the full
 // captured + backfilled history with no separate stale cache. Clearing kqf_running_record_v2 is safe.)
 // Custom players the user added (persisted in this browser). Merged with KQF_ROSTER.
-// Canonical-account fixes for custom players saved with a wrong tag/name. ihatethisgame's REAL
-// Riot account is IHateThišGame#NA1 — tag 'na' 404s at both Riot and op.gg ("Failed to fetch"
-// on the card), and op.gg needs the š name in the URL. Applied on load and written back.
-const CUSTOM_FIXES = { 'ihatethisgame': { opggTag: 'NA1', display: 'IHateThišGame' } }
+// Canonical-account fixes for custom players saved with a wrong tag/name. Trey's alt is
+// IHATETHISGAME#3333 (verified from the 7/3 match participants — NOT the lookalike
+// "IHateThišGame#NA1" that Riot's diacritic-normalizing lookup returns for the ascii name,
+// which is a stranger's account). Applied on load and written back.
+const CUSTOM_FIXES = { 'ihatethisgame': { opggTag: '3333', display: 'IHATETHISGAME' } }
 function customPlayers() {
   try {
     const arr = JSON.parse(localStorage.getItem('kqf_custom_players') || '[]')
@@ -2345,9 +2346,10 @@ function renderEnemyTab(el) {
     gamesWithData++
     for (const e of g.enemy) {
       const cid = (typeof e === 'object') ? e.cid : e
-      // Manual map first, then the champ's meta role. We do NOT trust the captured pick-order role —
-      // Riot doesn't expose enemy positions in Ranked 5's, so that order is meaningless.
-      const role = fix[cid] || primaryRole(cid)
+      // VERIFIED per-game roles win (Adam/Cowork confirmed what each enemy actually played that
+      // game — handles flexes like Tahm Kench support one game, top the next). Otherwise manual
+      // map, then meta role. We never trust raw pick-order roles — Riot hides enemy positions.
+      const role = (g.rv && typeof e === 'object' && e.role) ? e.role : (fix[cid] || primaryRole(cid))
       const bucket = byRole[role] || byRole.other
       const r = bucket[cid] = bucket[cid] || { w: 0, l: 0 }; g.win ? r.w++ : r.l++
     }
@@ -3383,16 +3385,23 @@ function ingestGames() {
     const seenFp = new Set(Object.values(s[mode]).map(g => fpOf(g.picks, g.date)))
     for (const d of historyLoad()) {
       const k = numId(d.gameId)
-      if (d.queueId !== wantQ || !k || s[mode][k]) continue
+      const es = d.ourSide === 'blue' ? 'red' : 'blue', eside = d[es] || {}
+      // Store each enemy champ WITH the role it played (from the draft's slot order), so the Enemy
+      // Champions tab groups by the role actually played in our games, not the champ's meta role.
+      const enemyOf = () => (eside.picks || []).map((n, idx) => { const cid = NAME_ID[n]; return cid ? { cid, role: (eside.roles && eside.roles[idx]) || ALL_ROLES[idx] || null } : null }).filter(Boolean)
+      if (d.queueId !== wantQ || !k) continue
+      // A game can get its enemy roles VERIFIED after it was first ingested (Adam or Cowork
+      // corrects the slot order + sets enemyRolesVerified on the server entry) — refresh the
+      // stored row's roles then, so the per-game roles beat the global map from here on.
+      if (s[mode][k]) {
+        if (d.enemyRolesVerified && !s[mode][k].rv) { s[mode][k].enemy = enemyOf(); s[mode][k].rv = true; changed = true }
+        continue
+      }
       if (d.result !== 'win' && d.result !== 'loss') continue
       const g = captureToGame(d)
       const fp = fpOf(g.picks, d.date)
       if (fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
-      const es = d.ourSide === 'blue' ? 'red' : 'blue', eside = d[es] || {}
-      // Store each enemy champ WITH the role it played (from the draft's slot order), so the Enemy
-      // Champions tab groups by the role actually played in our games, not the champ's meta role.
-      const enemy = (eside.picks || []).map((n, idx) => { const cid = NAME_ID[n]; return cid ? { cid, role: (eside.roles && eside.roles[idx]) || ALL_ROLES[idx] || null } : null }).filter(Boolean)
-      s[mode][k] = { win: d.result === 'win', date: d.date, picks: g.picks, bans: (g.bans && g.bans.our) || [], enemy, live: !!d.live }
+      s[mode][k] = { win: d.result === 'win', date: d.date, picks: g.picks, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
   }

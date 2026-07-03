@@ -541,6 +541,9 @@ http.createServer(async (req, res) => {
         const entry = { gameId: g.gameId, date: g.date || new Date().toISOString(), queueId: g.queueId,
           mode: resolveMode(g.queueId) || (g.mode === 'ranked5' ? 'ranked5' : 'flex'),
           ourSide: g.ourSide || 'blue', blue: g.blue, red: g.red, result: g.result || null,
+          // Cowork's contract role-orders both teams' picks (top→jng→mid→adc→sup), so backfilled
+          // games carry VERIFIED per-game enemy roles unless the payload says otherwise.
+          enemyRolesVerified: g.enemyRolesVerified !== false,
           notes: 'Backfilled via Cowork (op.gg)', live: false };
         const before = loadDrafts().length;
         saveDraftEntry(entry);   // dedupes by gameId

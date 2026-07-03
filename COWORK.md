@@ -31,12 +31,12 @@ The companion runs at **http://localhost:5500** (must be running — it serves t
 | YoitsSam | https://op.gg/summoners/na/YoitsSam-NA1 | support |
 | LP Fisherman | https://op.gg/summoners/na/LP%20Fisherman-NA1 | sub (adc) |
 | Maul Me Maybe | https://op.gg/summoners/na/Maul%20Me%20Maybe-NA1 | sub (mid) |
-| IHateThišGame | https://op.gg/summoners/na/IHateThi%C5%A1Game-NA1 | jungle — **Trey's alt** (same human as Teemoboy2011) |
+| IHATETHISGAME | https://op.gg/summoners/na/IHATETHISGAME-3333 | jungle — **Trey's alt** (same human as Teemoboy2011) |
 
 Note the tag on Teemoboy2011 is **Smile**, not NA1. Names with spaces are URL-encoded.
-**IHateThišGame has a special `š`** (not a plain `s`) — searching op.gg for "ihatethisgame" should
-still find it, but the canonical URL-encoded form is above. When POSTing their stats, key them as
-`ihatethisgame` (plain ascii — the tool folds diacritics when matching).
+**Trey's alt is IHATETHISGAME#3333** (all caps, plain ascii, tag `3333`). ⚠️ Do NOT confuse it with
+"IHateThišGame#NA1" (special š) — that's a STRANGER's account that Riot/op.gg lookups return for the
+ascii name. When POSTing the alt's stats, key them as `ihatethisgame`.
 
 ## What games count
 We only track **Flex** ("ranked flex" on op.gg) and **Ranked 5's** ("featured" on op.gg), and only
@@ -162,6 +162,13 @@ Re-sending the same synthetic id is safe.
 **Order picks by role: top, jungle, mid, adc, support** — for BOTH `blue.picks` and `red.picks`. The
 Enemy Champions tab now buckets each enemy champ by the role it played, read from its slot in
 `red.picks` (index 0 = top … 4 = support). Wrong order → wrong role bucket.
+
+**Per-game enemy roles (2026-07-03):** entries now carry an `enemyRolesVerified` flag. When true,
+the tool uses THAT game's slot order for enemy role bucketing (beats the global champ→role map —
+handles flexes like Tahm Kench support one game, top the next). Your `/api/add-game` backfills are
+role-ordered by this contract, so they're marked verified automatically. Live captures are NOT
+verified (Riot hides enemy positions) until Adam/you confirm the roles — flag corrections through
+Adam with the gameId + role-ordered enemy list and Code will set them server-side.
 
 **Going forward, you don't need to backfill picks/bans for new games** — the Riot client auto-captures
 the full draft (picks + bans + result) live when each game completes. Your job for new games is just
