@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-02.emptypool'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.enemyroles'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1616,6 +1616,20 @@ function applyLiveDraft(s) {
     DS[side].bans = [null, null, null, null, null]
     const t = s.teams && s.teams[side]; if (!t) continue
     ;(t.bans || []).slice(0, 5).forEach((id, i) => { DS[side].bans[i] = id || null })
+    if (side !== mySide) {
+      // ENEMY side: Riot HIDES enemy assigned positions in champ select, so the roles the
+      // companion sends are just pick order — meaningless (e.g. Garen landing "adc"). Slot each
+      // enemy champ by the role it actually plays instead: manual fix map first, then meta
+      // primary role; collisions/unknowns fill whatever slots remain, in pick order.
+      const ids = (t.picks || []).map(p => p.championId).filter(Boolean)
+      const fix = enemyRoleFix(), rest = []
+      for (const cid of ids) {
+        const idx = ALL_ROLES.indexOf(fix[cid] || primaryRole(cid))
+        if (idx >= 0 && !DS[side].picks[idx]) DS[side].picks[idx] = cid; else rest.push(cid)
+      }
+      for (const cid of rest) { const i = DS[side].picks.findIndex(x => !x); if (i >= 0) DS[side].picks[i] = cid }
+      continue
+    }
     let seq = 0
     for (const p of (t.picks || [])) {
       if (!p.championId) continue
@@ -2295,11 +2309,11 @@ function renderTracker(el) {
 // (A champ that's played two roles across games can only sit in one bucket here — newest call wins,
 // e.g. Aatrox moved jungle→top.)
 const ENEMY_ROLE_FIX_NAMES = {
-  top: ['Camille', 'Yone', "K'Sante", 'Gnar', 'Maokai', 'Aatrox'],
-  jungle: ['Ivern', 'Sylas', 'Jarvan IV', 'Karthus'],
-  mid: ['Trundle', 'Akali', 'Ryze', 'Locke', 'Fizz', 'Lux', 'Vladimir'],
-  adc: ['Kalista', 'Ezreal', 'Yasuo', 'Aphelios', 'Miss Fortune', 'Caitlyn'],
-  support: ['Bard', 'Karma', 'Yuumi', 'Lulu', 'Alistar', 'Mel', 'Leona'],
+  top: ['Camille', 'Yone', "K'Sante", 'Gnar', 'Maokai', 'Aatrox', 'Garen'],
+  jungle: ['Ivern', 'Sylas', 'Jarvan IV', 'Karthus', 'Master Yi'],
+  mid: ['Trundle', 'Akali', 'Ryze', 'Locke', 'Fizz', 'Lux', 'Vladimir', 'Yasuo'],   // Yasuo moved adc→mid (2026-07-03 game; newest wins)
+  adc: ['Kalista', 'Ezreal', 'Aphelios', 'Miss Fortune', 'Caitlyn', 'Malzahar'],
+  support: ['Bard', 'Karma', 'Yuumi', 'Lulu', 'Alistar', 'Mel', 'Leona', 'Tahm Kench'],
 }
 function enemyRoleFix() {
   const m = {}
