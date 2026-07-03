@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.evenroles'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.xermid'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -3429,9 +3429,11 @@ function ingestGames() {
           const sig = a => JSON.stringify((a || []).map(e => (typeof e === 'object') ? e.cid + ':' + e.role : e))
           if (!s[mode][k].rv || sig(fresh) !== sig(s[mode][k].enemy)) { s[mode][k].enemy = fresh; s[mode][k].rv = true; changed = true }
         }
-        // Older rows predate per-game OUR-side roles — backfill from the draft's slot order so
-        // Picks & Bans buckets by the role actually played (not the player's current card role).
-        if (!s[mode][k].roles) { s[mode][k].roles = captureToGame(d).roles; changed = true }
+        // Per-game OUR-side roles come from the draft's slot order — backfill missing ones AND
+        // re-sync when the server entry's order was corrected (e.g. a backfill that wasn't
+        // role-ordered gets fixed), so Picks & Bans re-buckets to the role actually played.
+        const rl = captureToGame(d).roles
+        if (Object.keys(rl || {}).length && JSON.stringify(rl) !== JSON.stringify(s[mode][k].roles || null)) { s[mode][k].roles = rl; changed = true }
         continue
       }
       if (d.result !== 'win' && d.result !== 'loss') continue
