@@ -539,6 +539,8 @@ const KQF_ROSTER = [
   { name:'yoitssam',        display:'YoitsSam',        defaultRole:'support', isSub:false, opggTag:'NA1'   },
   { name:'lp fisherman',    display:'LP Fisherman',    defaultRole:'adc',     isSub:true,  opggTag:'NA1'   },
   { name:'maul me maybe',   display:'Maul Me Maybe',   defaultRole:'mid',     isSub:true,  opggTag:'NA1'   },
+  // Adam's off-account — MonkeyDAdam tab ONLY (adamOnly hides it from the team tabs/roster).
+  { name:'shinytinkaton',   display:'shinytinkaton',   defaultRole:'adc',     isSub:true,  opggTag:'0959', adamOnly:true },
 ]
 
 // Human roster intel — comfort/preference notes from the team that the raw stats
@@ -579,7 +581,7 @@ const PREF_ROLE_KEYS = ['top', 'jungle', 'mid', 'adc', 'support']
 // Alt accounts: alias → main, for CHAMPION PREFERENCES ONLY (same human, same comfort picks).
 // Stats, op.gg pools, and roster-game records stay strictly per-account — the alt builds its
 // own history (per Adam). ihatethisgame (IHateThišGame#NA1) is Trey's (teemoboy2011) alt.
-const ACCOUNT_ALIAS = { 'ihatethisgame': 'teemoboy2011' }
+const ACCOUNT_ALIAS = { 'ihatethisgame': 'teemoboy2011', 'shinytinkaton': 'monkeydadam' }
 for (const alt in ACCOUNT_ALIAS) if (!PLAYER_PREFS[alt] && PLAYER_PREFS[ACCOUNT_ALIAS[alt]]) PLAYER_PREFS[alt] = PLAYER_PREFS[ACCOUNT_ALIAS[alt]]
 // Combo-only picks: low priority UNLESS the partner is on our team (champ name → required ally).
 // e.g. Sona is only a pick for us alongside Seraphine bot — not a standalone comfort.
@@ -1527,7 +1529,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.adamtab'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.adamalt'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2167,7 +2169,7 @@ function renderRoster() {
   // after. Keep each card's ORIGINAL roster index for the click handlers.
   // MonkeyDAdam tab: no roster — just Adam's account card.
   const roleOrder = { top: 0, jungle: 1, mid: 2, adc: 3, support: 4 }
-  const ordered = roster.map((p, i) => [p, i]).filter(([p]) => mainTab !== 'adam' || p.name === 'monkeydadam').sort((a, b) => {
+  const ordered = roster.map((p, i) => [p, i]).filter(([p]) => mainTab === 'adam' ? (p.name === 'monkeydadam' || p.adamOnly) : !p.adamOnly).sort((a, b) => {
     const aw = a[0].active ? 0 : 1, bw = b[0].active ? 0 : 1
     return aw - bw || (roleOrder[a[0].role] ?? 9) - (roleOrder[b[0].role] ?? 9)
   })
@@ -2312,7 +2314,7 @@ function renderTracker(el) {
   }
   // The MonkeyDAdam tab tracks ONLY Adam — cards are PER GAME MODE (Solo/Duo, ARAM, Arena,
   // Normal, partial Flex …), each with its own W/L, and match-history rows say the game type.
-  const shown = mainTab === 'adam' ? roster.filter(p => p.name === 'monkeydadam') : roster
+  const shown = mainTab === 'adam' ? roster.filter(p => p.name === 'monkeydadam' || p.adamOnly) : roster.filter(p => !p.adamOnly)
   let cards
   if (mainTab === 'adam') {
     const byQ = {}
@@ -2540,7 +2542,7 @@ function renderStatsTab(el) {
   const wrCls = w => w >= 50 ? 'good' : 'bad'
   const c = v => (v == null || v === '') ? '<span class="st-pend">—</span>' : v
   const ROLE_SET = new Set(ALL_ROLES)
-  const rows = (mode === 'adam' ? roster.filter(p => p.name === 'monkeydadam') : roster).map(p => {
+  const rows = roster.filter(p => !p.adamOnly).map(p => {   // adam mode renders via renderAdamStats above
     const entry = statOf(p.name)                          // merged remote+local; per-position OR flat
     const posKeys = Object.keys(entry).filter(k => ROLE_SET.has(k))
     const byRole = posKeys.length ? entry : { [p.role]: entry }  // flat stats belong to the player's main role

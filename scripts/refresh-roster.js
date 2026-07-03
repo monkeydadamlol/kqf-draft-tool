@@ -230,9 +230,19 @@ async function main() {
   if (soloPuuid) {
     const bA = bucket('adam');
     let n = 0;
+    // Adam's off-accounts count toward the MonkeyDAdam bucket too (tab-only; NOT part of the
+    // team roster / full-roster detection). shinytinkaton#0959 verified 2026-07-03.
+    const ADAM_ALT_ACCOUNTS = [{ name: 'shinytinkaton', tag: '0959' }];
+    const adamPuuids = [soloPuuid];
+    for (const alt of ADAM_ALT_ACCOUNTS) {
+      const a = await getJSON(`https://${REGION}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(alt.name)}/${encodeURIComponent(alt.tag)}`);
+      await sleep(GAP);
+      if (a && a.puuid) adamPuuids.push(a.puuid); else console.log(`  ✗ adam alt ${alt.name}#${alt.tag} did not resolve`);
+    }
+    for (const pu of adamPuuids)
     for (let start = 0; start < ADAM_DEPTH; start += 100) {
       const cnt = Math.min(100, ADAM_DEPTH - start);
-      const ids = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/by-puuid/${soloPuuid}/ids?start=${start}&count=${cnt}`);
+      const ids = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/by-puuid/${pu}/ids?start=${start}&count=${cnt}`);
       await sleep(GAP);
       for (const id of (ids || [])) {
         if (fullTeamIds.has(id)) continue;                 // counted as full-roster flex/ranked5
@@ -241,7 +251,7 @@ async function main() {
         if (md.info.queueId === RANKED5_QUEUE) continue;   // ranked5 is always the team's
         const end = md.info.gameEndTimestamp || md.info.gameCreation || 0;
         if (end < ADAM_SINCE_MS) continue;                 // fresh start — no old games/stats
-        const me = md.info.participants.find(p => p.puuid === soloPuuid);
+        const me = md.info.participants.find(p => p.puuid === pu);
         if (!me) continue;
         n++;
         bA.record.games++; if (me.win) bA.record.wins++;
