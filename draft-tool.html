@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.mirrorfix'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.pickroles'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2229,17 +2229,25 @@ function renderRoster() {
 function captureToGame(d) {
   const our = d.ourSide || 'blue'
   const names = (d[our] && d[our].names) || [], picks = (d[our] && d[our].picks) || []
-  const pk = {}
+  const pk = {}, rl = {}
   for (let i = 0; i < 5; i++) {
     if (!names[i] || !picks[i]) continue
     // Fold diacritics before comparing — LCU reports exact account names ("IHateThišGame")
     // while the roster stores plain ascii ("ihatethisgame"); š survives toLowerCase.
     const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
     const rp = roster.find(p => fold(p.display || p.name) === fold(names[i]))
-    const cid = NAME_ID[picks[i]]; if (cid) pk[(rp ? rp.name : String(names[i]).toLowerCase())] = cid
+    const cid = NAME_ID[picks[i]]
+    if (cid) {
+      const key = rp ? rp.name : String(names[i]).toLowerCase()
+      pk[key] = cid
+      // The role this player played THIS game, from the draft's slot order (top→jng→mid→adc→sup)
+      // — so flexing players (Kyle mid one game, support the next) bucket per game, not by their
+      // current roster-card role.
+      rl[key] = (d[our].roles && d[our].roles[i]) || ALL_ROLES[i] || null
+    }
   }
   const ourBans = ((d[our] && d[our].bans) || []).map(n => NAME_ID[n]).filter(Boolean)
-  return { id: d.gameId, win: d.result === 'win', date: d.date, picks: pk, bans: { our: ourBans } }
+  return { id: d.gameId, win: d.result === 'win', date: d.date, picks: pk, roles: rl, bans: { our: ourBans } }
 }
 // Full-roster games for the CURRENT mode: Riot pull + live captures, deduped by gameId, newest
 // first — so captured games (e.g. Ranked 5's, before any Riot re-pull) show in the Tracker.
@@ -2385,7 +2393,11 @@ function renderPicksBansTab(el) {
     for (const e of (g.enemy || [])) allChamps.add(typeof e === 'object' ? e.cid : e)
     for (const k in (g.picks || {})) {
       const cid = g.picks[k]; allChamps.add(cid)
-      const role = pickByRole[roleOf[k]] ? roleOf[k] : 'other'
+      // Bucket by the role played THAT GAME (per-game roles from the draft's slot order) — a
+      // flexing player's champs land where they were actually played (Veigar/Xerath mid vs
+      // support). Fall back to the player's current roster role for rows without game roles.
+      const played = g.roles && g.roles[k]
+      const role = (played && pickByRole[played]) ? played : (pickByRole[roleOf[k]] ? roleOf[k] : 'other')
       const e = pickByRole[role][cid] = pickByRole[role][cid] || { n: 0, w: 0 }; e.n++; if (g.win) e.w++
     }
   }
@@ -3400,13 +3412,16 @@ function ingestGames() {
           const sig = a => JSON.stringify((a || []).map(e => (typeof e === 'object') ? e.cid + ':' + e.role : e))
           if (!s[mode][k].rv || sig(fresh) !== sig(s[mode][k].enemy)) { s[mode][k].enemy = fresh; s[mode][k].rv = true; changed = true }
         }
+        // Older rows predate per-game OUR-side roles — backfill from the draft's slot order so
+        // Picks & Bans buckets by the role actually played (not the player's current card role).
+        if (!s[mode][k].roles) { s[mode][k].roles = captureToGame(d).roles; changed = true }
         continue
       }
       if (d.result !== 'win' && d.result !== 'loss') continue
       const g = captureToGame(d)
       const fp = fpOf(g.picks, d.date)
       if (fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
-      s[mode][k] = { win: d.result === 'win', date: d.date, picks: g.picks, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
+      s[mode][k] = { win: d.result === 'win', date: d.date, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
   }
