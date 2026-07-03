@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.pickroles'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.evenroles'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2342,6 +2342,25 @@ function enemyRoleFix() {
   for (const role in ENEMY_ROLE_FIX_NAMES) for (const n of ENEMY_ROLE_FIX_NAMES[role]) { const id = NAME_ID[n]; if (id) m[id] = role }
   return m
 }
+// Assign ONE-GAME's enemy champs UNIQUE roles — every game contributes exactly one top, one
+// jungle, one mid, one adc, one support, so the role buckets always stay even. Verified games
+// use their stored per-game roles outright; otherwise the manual map → meta role claims a free
+// role and collisions/unknowns spill into whichever roles remain open.
+function assignEnemyRoles(g, fix) {
+  const list = (g.enemy || []).map(e => (typeof e === 'object') ? e : { cid: e, role: null })
+  if (g.rv) return list.map(e => ({ cid: e.cid, role: (e.role && ALL_ROLES.includes(e.role)) ? e.role : 'other' }))
+  const out = [], taken = new Set(), rest = []
+  for (const e of list) {
+    const r = fix[e.cid] || primaryRole(e.cid)
+    if (r && ALL_ROLES.includes(r) && !taken.has(r)) { taken.add(r); out.push({ cid: e.cid, role: r }) }
+    else rest.push(e.cid)
+  }
+  for (const cid of rest) {
+    const open = ALL_ROLES.find(r => !taken.has(r))
+    if (open) { taken.add(open); out.push({ cid, role: open }) } else out.push({ cid, role: 'other' })
+  }
+  return out
+}
 // ── Enemy Champions tab — running W/L vs each enemy champion we've faced, grouped by the role it
 // PLAYED. Live games use the draft position; backfilled games use the manual fix above. Per mode.
 function renderEnemyTab(el) {
@@ -2353,14 +2372,12 @@ function renderEnemyTab(el) {
   for (const g of Object.values(m)) {
     if (!(g.enemy && g.enemy.length)) continue
     gamesWithData++
-    for (const e of g.enemy) {
-      const cid = (typeof e === 'object') ? e.cid : e
-      // VERIFIED per-game roles win (Adam/Cowork confirmed what each enemy actually played that
-      // game — handles flexes like Tahm Kench support one game, top the next). Otherwise manual
-      // map, then meta role. We never trust raw pick-order roles — Riot hides enemy positions.
-      const role = (g.rv && typeof e === 'object' && e.role) ? e.role : (fix[cid] || primaryRole(cid))
-      const bucket = byRole[role] || byRole.other
-      const r = bucket[cid] = bucket[cid] || { w: 0, l: 0 }; g.win ? r.w++ : r.l++
+    // VERIFIED per-game roles win (Adam/Cowork confirmed what each enemy actually played that
+    // game); otherwise manual map → meta role with UNIQUE per-game assignment — every game
+    // contributes exactly one champ per role, so the buckets always stay even.
+    for (const e of assignEnemyRoles(g, fix)) {
+      const bucket = byRole[e.role] || byRole.other
+      const r = bucket[e.cid] = bucket[e.cid] || { w: 0, l: 0 }; g.win ? r.w++ : r.l++
     }
   }
   const cell = (cid, r) => {
