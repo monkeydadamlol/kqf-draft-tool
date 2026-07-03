@@ -178,14 +178,17 @@ const DRAFTS_FILE = path.join(ROOT, 'live-drafts.json');
 // NOTE: queueId 2400 is "ARAM: Mayhem" (an event mode), NOT Ranked 5's — do not track it.
 const QUEUE_MODE = { 440: 'flex', 710: 'ranked5' };
 function resolveMode(queueId) { return QUEUE_MODE[queueId] || null; }
-// Roster account names (lowercased) — used to detect a FULL-roster game. Live drafting
+// Roster account names (folded) — used to detect a FULL-roster game. Live drafting
 // always runs off MonkeyDAdam's client; teammates' names are visible in champ select.
+// foldName strips diacritics BEFORE lowercasing so accounts like "IHateThišGame" match the
+// plain-ascii "ihatethisgame" the roster stores (š survives toLowerCase, so lowercase alone fails).
+const foldName = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const ROSTER_NAMES = new Set(['thedrunkofrivia', 'teemoboy2011', 'styiebender', 'monkeydadam', 'yoitssam', 'lp fisherman']);
 // Include any custom-added players (e.g. Kyle / "maul me maybe") so full-roster detection
 // and per-player learning count them too.
 try {
   const _ex = JSON.parse(fs.readFileSync(path.join(ROOT, 'roster-custom.json'), 'utf8'));
-  for (const p of (Array.isArray(_ex) ? _ex : [])) if (p && p.name) ROSTER_NAMES.add(String(p.name).toLowerCase());
+  for (const p of (Array.isArray(_ex) ? _ex : [])) if (p && p.name) ROSTER_NAMES.add(foldName(p.name));
 } catch { /* no custom players */ }
 const POS_ROLE = { top: 0, jungle: 1, mid: 2, adc: 3, support: 4 };
 let CHAMP_NAME = {};       // championId -> name (from Data Dragon, loaded at startup)
@@ -255,7 +258,7 @@ function snapshotDraft(s) {
   fill(s.myTeam, true); fill(s.theirTeam, false);
   // FULL-ROSTER check: are all 5 of our team roster accounts? (LP Fisherman subbing in
   // still counts.) If 1+ random, we won't save it to the learning history.
-  const allies = (s.myTeam || []).map(c => (c.gameName || c.summonerName || '').toLowerCase()).filter(Boolean);
+  const allies = (s.myTeam || []).map(c => foldName(c.gameName || c.summonerName || '')).filter(Boolean);
   const fullRoster = (s.myTeam || []).length >= 5 && allies.filter(n => ROSTER_NAMES.has(n)).length >= 5;
   // Bans from the action log (reliable) merged with session.bans.* — mapped to champ names.
   const ab = bansFromActions(s, (s.myTeam || []).map(c => c.cellId));
@@ -302,7 +305,7 @@ function parseGame(g) {
   const meP = parts.find(p => p.puuid === myPuuid) || parts[0];
   if (!meP) return null;
   const ourTeamId = meP.teamId, ourSide = ourTeamId === 100 ? 'blue' : 'red';
-  const ourCount = parts.filter(p => p.teamId === ourTeamId && ROSTER_NAMES.has((p.name || '').toLowerCase())).length;
+  const ourCount = parts.filter(p => p.teamId === ourTeamId && ROSTER_NAMES.has(foldName(p.name))).length;
   const bansByTeam = {};
   for (const t of (g.teams || [])) bansByTeam[t.teamId] = (t.bans || []).slice()
     .sort((x, y) => (x.pickTurn || 0) - (y.pickTurn || 0)).map(b => b.championId).filter(c => c > 0);

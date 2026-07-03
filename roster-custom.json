@@ -7,5 +7,14 @@
     "isSub": false,
     "opggTag": "NA1",
     "custom": true
+  },
+  {
+    "name": "ihatethisgame",
+    "display": "IHateThišGame",
+    "defaultRole": "jungle",
+    "role": "jungle",
+    "isSub": false,
+    "opggTag": "NA1",
+    "custom": true
   }
 ]

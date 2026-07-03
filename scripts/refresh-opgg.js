@@ -167,6 +167,9 @@ async function main() {
     const url = `https://op.gg/summoners/na/${encodeURIComponent(p.name)}-${encodeURIComponent(p.tag)}/champions`;
     const h = await getText(url);
     if (h) { const pool = parsePool(h); if (pool.length) pools[p.key] = pool; }
+    // Say WHO failed instead of silently skipping — a wrong tag or non-canonical name (op.gg
+    // 404s ascii forms of diacritic names like IHateThišGame) otherwise hides for weeks.
+    if (!pools[p.key]) console.log(`  ✗ no pool for ${p.key} (${url})`);
   }
   console.log(`roster pools: ${Object.keys(pools).map(k => k + ':' + pools[k].length).join(', ')}`);
 

@@ -1509,7 +1509,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-02.keypoll'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-02.newplayer'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2182,7 +2182,10 @@ function captureToGame(d) {
   const pk = {}
   for (let i = 0; i < 5; i++) {
     if (!names[i] || !picks[i]) continue
-    const rp = roster.find(p => (p.display || p.name).toLowerCase() === String(names[i]).toLowerCase())
+    // Fold diacritics before comparing — LCU reports exact account names ("IHateThišGame")
+    // while the roster stores plain ascii ("ihatethisgame"); š survives toLowerCase.
+    const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    const rp = roster.find(p => fold(p.display || p.name) === fold(names[i]))
     const cid = NAME_ID[picks[i]]; if (cid) pk[(rp ? rp.name : String(names[i]).toLowerCase())] = cid
   }
   const ourBans = ((d[our] && d[our].bans) || []).map(n => NAME_ID[n]).filter(Boolean)
@@ -2220,7 +2223,7 @@ function renderTracker(el) {
     for (const p of roster) { const r = playerRecord(p.name); pRec[p.name] = { games: r.games, wins: r.wins } }
   } else {                                          // ranked5: match the Stats tab (Cowork op.gg per-position)
     const sr = statsRecords(mainTab === 'ranked5' ? 'ranked5' : 'flex')
-    const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, '')
+    const norm = k => String(k).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
     let any = false
     for (const p of roster) { const r = sr[norm(p.name)]; if (r && r.games) { pRec[p.name] = r; any = true } }
     if (!any) for (const g of games) for (const k in (g.picks || {})) {   // stats not loaded yet → store
@@ -2374,7 +2377,7 @@ let _coworkStats = null   // { flex:{nameKey:{...}}, ranked5:{...}, updated } fr
 // by NORMALIZED name. Returns {} until _coworkStats has loaded.
 function statsRecords(mode) {
   const remote = (_coworkStats && _coworkStats[mode]) || {}, localS = rosterStatsOverride()[mode] || {}
-  const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, '')
+  const norm = k => String(k).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
   const N = {}
   for (const k in remote) N[norm(k)] = remote[k]
   for (const k in localS) N[norm(k)] = Object.assign({}, N[norm(k)] || {}, localS[k])
@@ -2409,7 +2412,7 @@ function renderStatsTab(el) {
   const remote = (_coworkStats && _coworkStats[mode]) || {}, local = rosterStatsOverride()[mode] || {}
   // Match stats to players tolerantly — Cowork keys can drop spaces/punctuation (e.g. "maulmemaybe"
   // for "maul me maybe", "lpfisherman" for "lp fisherman"). Normalize both sides to letters+digits.
-  const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, '')
+  const norm = k => String(k).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
   const remoteN = {}, localN = {}
   for (const k in remote) remoteN[norm(k)] = remote[k]
   for (const k in local) localN[norm(k)] = local[k]

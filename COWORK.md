@@ -31,12 +31,16 @@ The companion runs at **http://localhost:5500** (must be running — it serves t
 | YoitsSam | https://op.gg/summoners/na/YoitsSam-NA1 | support |
 | LP Fisherman | https://op.gg/summoners/na/LP%20Fisherman-NA1 | sub (adc) |
 | Maul Me Maybe | https://op.gg/summoners/na/Maul%20Me%20Maybe-NA1 | sub (mid) |
+| IHateThišGame | https://op.gg/summoners/na/IHateThi%C5%A1Game-NA1 | jungle |
 
 Note the tag on Teemoboy2011 is **Smile**, not NA1. Names with spaces are URL-encoded.
+**IHateThišGame has a special `š`** (not a plain `s`) — searching op.gg for "ihatethisgame" should
+still find it, but the canonical URL-encoded form is above. When POSTing their stats, key them as
+`ihatethisgame` (plain ascii — the tool folds diacritics when matching).
 
 ## What games count
 We only track **Flex** ("ranked flex" on op.gg) and **Ranked 5's** ("featured" on op.gg), and only
-**full-roster** games (5 of the 7 players above on the same team). Ignore everything else.
+**full-roster** games (5 of the players in the table above on the same team). Ignore everything else.
 
 See which games we've already recorded: `GET http://localhost:5500/api/live-drafts` (array of
 games with `gameId`, `queueId` **440=Flex / 710=Ranked 5's** (op.gg "Featured", tournament draft),
@@ -99,7 +103,7 @@ Net: every sync makes the recorded games match op.gg and fills in only the stats
 
 **Read match-by-match. Full-roster games only. Keep Flex and Ranked 5's separate.**
 - Do NOT use op.gg's champions-page whole-queue aggregate — it includes games without our team.
-- For each player, go through their match history, keep only games where **5 of our 7 roster were on
+- For each player, go through their match history, keep only games where **5 of our roster were on
   the same team**, and average that player's stats over just those games.
 - Compute Flex and Ranked 5's **separately** and POST each as its own call (`"mode":"flex"` and
   `"mode":"ranked5"`). The tool shows them on the matching main tab — never mixed.
@@ -137,7 +141,8 @@ Content-Type: application/json
 Include `games` + `wr` in each position sub-object (the tab shows those per position). Roles must be
 `top`/`jungle`/`mid`/`adc`/`support` exactly.
 Keys are the **lowercase account name** (left column above, lowercased: `thedrunkofrivia`,
-`teemoboy2011`, `styiebender`, `monkeydadam`, `yoitssam`, `lp fisherman`, `maul me maybe`).
+`teemoboy2011`, `styiebender`, `monkeydadam`, `yoitssam`, `lp fisherman`, `maul me maybe`,
+`ihatethisgame` — plain ascii `s`, no `š`).
 Fields shown in the Stats tab: `kda, avgK, avgD, avgA, csm, kp, dmg, goldp, vsp, wards`. Send what op.gg
 shows; missing ones display as "—". POST again anytime to update (it merges by player).
 
