@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.gameroles'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.yasflip'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2324,8 +2324,8 @@ function renderTracker(el) {
 const ENEMY_ROLE_FIX_NAMES = {
   top: ['Camille', 'Yone', "K'Sante", 'Gnar', 'Maokai', 'Aatrox', 'Garen'],
   jungle: ['Ivern', 'Sylas', 'Jarvan IV', 'Karthus', 'Master Yi'],
-  mid: ['Trundle', 'Akali', 'Ryze', 'Locke', 'Fizz', 'Lux', 'Vladimir', 'Yasuo'],   // Yasuo moved adc→mid (2026-07-03 game; newest wins)
-  adc: ['Kalista', 'Ezreal', 'Aphelios', 'Miss Fortune', 'Caitlyn', 'Malzahar'],
+  mid: ['Trundle', 'Akali', 'Ryze', 'Locke', 'Fizz', 'Lux', 'Vladimir'],
+  adc: ['Kalista', 'Ezreal', 'Aphelios', 'Miss Fortune', 'Caitlyn', 'Yasuo'],   // Yasuo back to adc — both confirmed games (flex + 7/3 scrim) were bot; Malzahar was mid that game (per-game verified covers it)
   support: ['Bard', 'Karma', 'Yuumi', 'Lulu', 'Alistar', 'Mel', 'Leona', 'Tahm Kench'],
 }
 function enemyRoleFix() {
@@ -3390,11 +3390,15 @@ function ingestGames() {
       // Champions tab groups by the role actually played in our games, not the champ's meta role.
       const enemyOf = () => (eside.picks || []).map((n, idx) => { const cid = NAME_ID[n]; return cid ? { cid, role: (eside.roles && eside.roles[idx]) || ALL_ROLES[idx] || null } : null }).filter(Boolean)
       if (d.queueId !== wantQ || !k) continue
-      // A game can get its enemy roles VERIFIED after it was first ingested (Adam or Cowork
-      // corrects the slot order + sets enemyRolesVerified on the server entry) — refresh the
-      // stored row's roles then, so the per-game roles beat the global map from here on.
+      // A game can get its enemy roles VERIFIED — or RE-corrected — after it was first ingested
+      // (Adam/Cowork fix the slot order on the server entry). Re-sync the stored row whenever the
+      // verified roles differ from what we hold, so corrections always propagate.
       if (s[mode][k]) {
-        if (d.enemyRolesVerified && !s[mode][k].rv) { s[mode][k].enemy = enemyOf(); s[mode][k].rv = true; changed = true }
+        if (d.enemyRolesVerified) {
+          const fresh = enemyOf()
+          const sig = a => JSON.stringify((a || []).map(e => (typeof e === 'object') ? e.cid + ':' + e.role : e))
+          if (!s[mode][k].rv || sig(fresh) !== sig(s[mode][k].enemy)) { s[mode][k].enemy = fresh; s[mode][k].rv = true; changed = true }
+        }
         continue
       }
       if (d.result !== 'win' && d.result !== 'loss') continue
