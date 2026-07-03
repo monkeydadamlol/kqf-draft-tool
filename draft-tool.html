@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.enemyroles'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.pinshist'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1604,6 +1604,9 @@ function setLiveStatus(txt, cls) {
   const el = document.getElementById('live-status'); if (!el) return
   el.className = cls || ''; el.textContent = txt
 }
+// User's manual pick placements during a live draft (champId → slot, per side). These WIN over
+// the auto-slotting on every live re-sync — set by movePickTo (⇄), cleared on resetDraft.
+let _manualSlots = { blue: {}, red: {} }
 function applyLiveDraft(s) {
   if (!s.active || !s.mode) return                      // only sync Flex / Ranked 5's
   // Recognize OUR side FIRST (blue vs red, from the client), THEN switch mode — so our roster
@@ -1616,27 +1619,36 @@ function applyLiveDraft(s) {
     DS[side].bans = [null, null, null, null, null]
     const t = s.teams && s.teams[side]; if (!t) continue
     ;(t.bans || []).slice(0, 5).forEach((id, i) => { DS[side].bans[i] = id || null })
+    // 1) The user's manual placements (⇄) are LAW — pin those champs to their chosen slots
+    //    first so a live re-sync never snaps a hand-corrected pick back to the wrong position.
+    const man = _manualSlots[side] || {}
+    const picks = (t.picks || []).filter(p => p.championId), rest = []
+    for (const p of picks) {
+      const ms = man[p.championId]
+      if (ms != null && ms >= 0 && ms < 5 && !DS[side].picks[ms]) DS[side].picks[ms] = p.championId
+      else rest.push(p)
+    }
+    // 2) Auto-slot the rest.
     if (side !== mySide) {
       // ENEMY side: Riot HIDES enemy assigned positions in champ select, so the roles the
       // companion sends are just pick order — meaningless (e.g. Garen landing "adc"). Slot each
       // enemy champ by the role it actually plays instead: manual fix map first, then meta
       // primary role; collisions/unknowns fill whatever slots remain, in pick order.
-      const ids = (t.picks || []).map(p => p.championId).filter(Boolean)
-      const fix = enemyRoleFix(), rest = []
-      for (const cid of ids) {
-        const idx = ALL_ROLES.indexOf(fix[cid] || primaryRole(cid))
-        if (idx >= 0 && !DS[side].picks[idx]) DS[side].picks[idx] = cid; else rest.push(cid)
+      const fix = enemyRoleFix(), left = []
+      for (const p of rest) {
+        const idx = ALL_ROLES.indexOf(fix[p.championId] || primaryRole(p.championId))
+        if (idx >= 0 && !DS[side].picks[idx]) DS[side].picks[idx] = p.championId; else left.push(p.championId)
       }
-      for (const cid of rest) { const i = DS[side].picks.findIndex(x => !x); if (i >= 0) DS[side].picks[i] = cid }
+      for (const cid of left) { const i = DS[side].picks.findIndex(x => !x); if (i >= 0) DS[side].picks[i] = cid }
       continue
     }
     let seq = 0
-    for (const p of (t.picks || [])) {
-      if (!p.championId) continue
+    for (const p of rest) {
       let slot
       if (p.role && ALL_ROLES.includes(p.role)) slot = ALL_ROLES.indexOf(p.role)
       else { while (seq < 5 && DS[side].picks[seq]) seq++; slot = seq++ }
       if (slot >= 0 && slot < 5 && !DS[side].picks[slot]) DS[side].picks[slot] = p.championId
+      else { const i = DS[side].picks.findIndex(x => !x); if (i >= 0) DS[side].picks[i] = p.championId }   // slot taken by a manual pin → next open
     }
   }
   // Step = how far the draft has progressed (filled bans+picks), so suggestions reflect the CURRENT
@@ -2742,6 +2754,10 @@ function openMovePick(side, slot, evt) {
 function movePickTo(side, from, to) {
   const p = DS[side].picks
   const tmp = p[to]; p[to] = p[from]; p[from] = tmp   // swap (tmp may be null = move)
+  // The user's placement is LAW: remember champ→slot so the next live sync re-places them
+  // exactly here instead of snapping back to the inferred (sometimes wrong) position.
+  if (p[to] != null) _manualSlots[side][p[to]] = to
+  if (p[from] != null) _manualSlots[side][p[from]] = from
   closeSlotPicker(); render(); filterGrid()
 }
 window.openMovePick = openMovePick
@@ -2759,6 +2775,7 @@ window.undoLast = undoLast
 function resetDraft() {
   banSideActive = null
   _pendingAssign = null
+  _manualSlots = { blue: {}, red: {} }                 // new draft — forget last game's manual pin placements
   if (typeof resetScout === 'function') resetScout()   // clear scouted enemies for a fresh draft
   closeSlotPicker()
   document.getElementById('bsb-blue')?.classList.remove('active')
@@ -3600,19 +3617,26 @@ function importData(input) {
   input.value = ''
 }
 window.exportData = exportData; window.importData = importData
+// Which mode the Draft History modal shows — follows the current main tab (Flex and Ranked 5's
+// histories are SEPARATE; other tabs show everything).
+function historyModalMode() { return mainTab === 'ranked5' ? 'ranked5' : mainTab === 'flex' ? 'flex' : null }
 function openHistory() {
   document.getElementById('history-modal').classList.remove('hidden')
   document.getElementById('history-save-panel').classList.add('hidden')
   document.getElementById('history-view-panel').classList.remove('hidden')
-  document.getElementById('hist-modal-title').textContent = 'DRAFT HISTORY'
+  const mode = historyModalMode()
+  document.getElementById('hist-modal-title').textContent = 'DRAFT HISTORY' + (mode ? " · " + (mode === 'ranked5' ? "RANKED 5'S" : 'FLEX') : '')
   renderHistoryList()
 }
 
 function renderHistoryList() {
   const h = historyLoad()
   const el = document.getElementById('history-list')
-  if (!h.length) { el.innerHTML = '<div class="empty-msg">No drafts saved yet.</div>'; return }
-  el.innerHTML = h.map((d, i) => {
+  const mode = historyModalMode()
+  // Keep each entry's ORIGINAL index — deleteHistory(i) indexes the full array.
+  const shown = h.map((d, i) => [d, i]).filter(([d]) => !mode || (d.mode || 'flex') === mode)
+  if (!shown.length) { el.innerHTML = `<div class="empty-msg">No ${mode ? (mode === 'ranked5' ? "Ranked 5's" : 'Flex') + ' ' : ''}drafts saved yet.</div>`; return }
+  el.innerHTML = shown.map(([d, i]) => {
     const date = new Date(d.date).toLocaleDateString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
     const res = d.result === 'win' ? '<span style="color:var(--green)">W</span>'
               : d.result === 'loss' ? '<span style="color:var(--red)">L</span>'
