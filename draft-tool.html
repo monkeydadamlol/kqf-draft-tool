@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.pinshist'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.pinboth'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2716,6 +2716,9 @@ function showSlotPicker(evt) {
 function assignToPick(side, slot) {
   if (_pendingAssign === null) return
   DS[side].picks[slot] = _pendingAssign
+  // Hand-assigned = LAW, same as a ⇄ move: pin this champ to this slot so the live
+  // sync doesn't snap it back to the inferred position on the next poll.
+  _manualSlots[side][_pendingAssign] = slot
   _pendingAssign = null
   closeSlotPicker()
   render(); filterGrid()
