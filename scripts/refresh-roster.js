@@ -232,7 +232,7 @@ async function main() {
     let n = 0;
     // Adam's off-accounts count toward the MonkeyDAdam bucket too (tab-only; NOT part of the
     // team roster / full-roster detection). shinytinkaton#0959 verified 2026-07-03.
-    const ADAM_ALT_ACCOUNTS = [{ name: 'shinytinkaton', tag: '0959' }];
+    const ADAM_ALT_ACCOUNTS = [{ name: 'shinytinkaton', tag: '0959' }, { name: 'auto10deaths', tag: 'NA1' }];
     const adamPuuids = [soloPuuid];
     for (const alt of ADAM_ALT_ACCOUNTS) {
       const a = await getJSON(`https://${REGION}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(alt.name)}/${encodeURIComponent(alt.tag)}`);

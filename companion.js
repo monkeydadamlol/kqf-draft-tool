@@ -158,15 +158,28 @@ function parseSession(s) {
     _debug: { ourSide, localCell: s.localPlayerCellId, myCells, theirCells: (s.theirTeam || []).map(c => c.cellId),
       teamField: me && me.team, banActions: (ab.our.length + ab.their.length), sessionBans: ((s.bans && s.bans.myTeamBans) || []).filter(Boolean).length } };
 }
+// Which account is logged into the client right now (Adam switches between his main and
+// off-accounts). Cached for 30s — cheap to keep fresh, and the tool auto-highlights the
+// active account's card on the MonkeyDAdam tab.
+let _meCache = { t: 0, name: '' };
+async function currentAccountName(a) {
+  if (Date.now() - _meCache.t < 30000 && _meCache.name) return _meCache.name;
+  try {
+    const me = await lcuGet(a, '/lol-summoner/v1/current-summoner');
+    if (me && me !== '404') _meCache = { t: Date.now(), name: me.gameName || me.displayName || '' };
+  } catch {}
+  return _meCache.name;
+}
 async function champSelect() {
   const a = lcuAuth();
   if (!a) return { active: false, reason: 'League client not running' };
   try {
+    const meName = await currentAccountName(a);
     let gamePhase = '';
     try { const gf = await lcuGet(a, '/lol-gameflow/v1/phase'); if (gf && gf !== '404') gamePhase = String(gf); } catch {}
     const s = await lcuGet(a, '/lol-champ-select/v1/session');
-    if (s === '404' || !s) return { active: false, reason: gamePhase ? ('phase: ' + gamePhase) : 'not in champ select', gamePhase };
-    const parsed = parseSession(s); parsed.gamePhase = gamePhase || 'ChampSelect';
+    if (s === '404' || !s) return { active: false, reason: gamePhase ? ('phase: ' + gamePhase) : 'not in champ select', gamePhase, me: meName };
+    const parsed = parseSession(s); parsed.gamePhase = gamePhase || 'ChampSelect'; parsed.me = meName;
     return parsed;
   } catch (e) { return { active: false, reason: String(e.message || e) }; }
 }

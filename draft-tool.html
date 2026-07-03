@@ -539,8 +539,9 @@ const KQF_ROSTER = [
   { name:'yoitssam',        display:'YoitsSam',        defaultRole:'support', isSub:false, opggTag:'NA1'   },
   { name:'lp fisherman',    display:'LP Fisherman',    defaultRole:'adc',     isSub:true,  opggTag:'NA1'   },
   { name:'maul me maybe',   display:'Maul Me Maybe',   defaultRole:'mid',     isSub:true,  opggTag:'NA1'   },
-  // Adam's off-account — MonkeyDAdam tab ONLY (adamOnly hides it from the team tabs/roster).
+  // Adam's off-accounts — MonkeyDAdam tab ONLY (adamOnly hides them from the team tabs/roster).
   { name:'shinytinkaton',   display:'shinytinkaton',   defaultRole:'adc',     isSub:true,  opggTag:'0959', adamOnly:true },
+  { name:'auto10deaths',    display:'auto10deaths',    defaultRole:'adc',     isSub:true,  opggTag:'NA1',  adamOnly:true },
 ]
 
 // Human roster intel — comfort/preference notes from the team that the raw stats
@@ -581,7 +582,7 @@ const PREF_ROLE_KEYS = ['top', 'jungle', 'mid', 'adc', 'support']
 // Alt accounts: alias → main, for CHAMPION PREFERENCES ONLY (same human, same comfort picks).
 // Stats, op.gg pools, and roster-game records stay strictly per-account — the alt builds its
 // own history (per Adam). ihatethisgame (IHateThišGame#NA1) is Trey's (teemoboy2011) alt.
-const ACCOUNT_ALIAS = { 'ihatethisgame': 'teemoboy2011', 'shinytinkaton': 'monkeydadam' }
+const ACCOUNT_ALIAS = { 'ihatethisgame': 'teemoboy2011', 'shinytinkaton': 'monkeydadam', 'auto10deaths': 'monkeydadam' }
 for (const alt in ACCOUNT_ALIAS) if (!PLAYER_PREFS[alt] && PLAYER_PREFS[ACCOUNT_ALIAS[alt]]) PLAYER_PREFS[alt] = PLAYER_PREFS[ACCOUNT_ALIAS[alt]]
 // Combo-only picks: low priority UNLESS the partner is on our team (champ name → required ally).
 // e.g. Sona is only a pick for us alongside Seraphine bot — not a standalone comfort.
@@ -1529,7 +1530,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.adamalt'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.adamalt2'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1686,14 +1687,28 @@ function readyForNextDraft() {
   if (typeof resetDraft === 'function') resetDraft()   // clears picks/bans + scouted enemies
   setLiveStatus('✓ game saved · ready for next draft', 'on')
 }
+// Which of Adam's accounts is logged into the client — mirrored onto the MonkeyDAdam tab so
+// the ACTIVE account's card auto-toggles on (main + off-accounts). Visual only: it never touches
+// the saved team lineup (a logged-in alt must not bench MonkeyDAdam on the Flex tab).
+let _activeAccount = ''
+function syncActiveAccount(name) {
+  const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const f = fold(name)
+  if (!f || f === _activeAccount) return
+  const accounts = roster.filter(p => p.name === 'monkeydadam' || p.adamOnly)
+  if (!accounts.some(p => p.name === f || fold(p.display) === f)) return   // not one of Adam's accounts
+  _activeAccount = f
+  if (mainTab === 'adam') renderRoster()
+}
 async function pollLive() {
   try {
     const r = await fetch('/api/lcu', { cache: 'no-store' }); if (!r.ok) throw 0
     const s = await r.json()
     const phase = s.gamePhase || ''
-    if (s.active && s.mode) {                            // a Flex / Ranked 5's champ select
+    if (s.me) syncActiveAccount(s.me)
+    if (s.active && s.mode) {                            // a live champ select (any tracked bucket)
       if (!_liveInChamp) { _liveInChamp = true; resetScout() }   // a NEW champ select → drop last game's scout intel
-      applyLiveDraft(s); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : 'Flex') + ' · ' + (s.phase || 'champ select'), 'armed'); scoutFromLive(s)
+      applyLiveDraft(s); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : s.mode === 'adam' ? 'MonkeyDAdam' : 'Flex') + ' · ' + (s.phase || 'champ select'), 'armed'); scoutFromLive(s)
     } else if (s.active && !s.mode) {                     // champ select for a mode we don't track (normals/bots/etc.)
       _liveInChamp = false
       setLiveStatus('live ready · ' + (s.queueId ? 'queue ' + s.queueId : 'other mode') + ' — not tracked', 'on')
@@ -2175,7 +2190,12 @@ function renderRoster() {
   })
   el.innerHTML = ordered.map(([p, i]) => {
     const isSub = p.isSub
-    const isActive = p.active
+    // MonkeyDAdam tab: the toggle mirrors which account is LOGGED INTO THE CLIENT (live-detected
+    // via the companion) — the active account lights up automatically. Defaults to the main
+    // account until the client reports one. Team tabs keep the normal lineup toggle.
+    const isActive = (mainTab === 'adam' && (p.name === 'monkeydadam' || p.adamOnly))
+      ? (_activeAccount ? p.name === _activeAccount : p.name === 'monkeydadam')
+      : p.active
 
     // Role options
     const roleOpts = ROLES.map(r =>
