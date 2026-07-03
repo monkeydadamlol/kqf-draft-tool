@@ -1514,7 +1514,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-02.treyalt2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-02.tagfix'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1752,7 +1752,23 @@ function teamRecord() {
 // comes straight from the persistent game store via modeGames(), so it always reflects the full
 // captured + backfilled history with no separate stale cache. Clearing kqf_running_record_v2 is safe.)
 // Custom players the user added (persisted in this browser). Merged with KQF_ROSTER.
-function customPlayers() { try { return JSON.parse(localStorage.getItem('kqf_custom_players') || '[]') } catch { return [] } }
+// Canonical-account fixes for custom players saved with a wrong tag/name. ihatethisgame's REAL
+// Riot account is IHateThišGame#NA1 — tag 'na' 404s at both Riot and op.gg ("Failed to fetch"
+// on the card), and op.gg needs the š name in the URL. Applied on load and written back.
+const CUSTOM_FIXES = { 'ihatethisgame': { opggTag: 'NA1', display: 'IHateThišGame' } }
+function customPlayers() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('kqf_custom_players') || '[]')
+    let changed = false
+    for (const p of (Array.isArray(arr) ? arr : [])) {
+      const fix = p && CUSTOM_FIXES[String(p.name || '').toLowerCase()]
+      if (!fix) continue
+      for (const k in fix) if (p[k] !== fix[k]) { p[k] = fix[k]; changed = true }
+    }
+    if (changed) { try { localStorage.setItem('kqf_custom_players', JSON.stringify(arr)) } catch {} }
+    return Array.isArray(arr) ? arr : []
+  } catch { return [] }
+}
 // Persist the LINEUP (who's active + each player's role) so the roster reloads exactly
 // as you last left it — sub someone in / bench someone / change a role and it sticks.
 const LINEUP_KEY = 'kqf_lineup'
