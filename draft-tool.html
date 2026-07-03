@@ -349,6 +349,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .st-pos{background:var(--dark3);color:var(--txt);border:1px solid var(--gold-d);border-radius:4px;font-size:10px;padding:1px 3px;cursor:pointer}
 .st-table tr.st-empty td{opacity:.4}
 .rg-qtype{font-size:9px;font-weight:700;color:var(--gold-l);border:1px solid var(--gold-d);border-radius:3px;padding:1px 6px;margin-right:6px;white-space:nowrap}
+.rg-acct{font-size:9px;font-weight:600;color:var(--gray-l);border:1px solid var(--line);border-radius:3px;padding:1px 6px;margin-right:6px;white-space:nowrap}
 .st-table th{text-align:center;color:var(--gray-l);font-weight:600;font-size:10px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td{text-align:center;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td.st-pl{text-align:left;font-weight:700;color:var(--gold-l)}
@@ -1405,6 +1406,11 @@ const ARAMISH_QUEUES = new Set([100, 450, 720, 900, 1300, 1700, 1710, 1900, 2400
 // Human label for a queueId — shown on the MonkeyDAdam tab so each game says what type it was.
 const QUEUE_LABELS = { 420: 'Solo/Duo', 440: 'Flex (partial)', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 480: 'Swiftplay', 450: 'ARAM', 720: 'ARAM Clash', 100: 'ARAM', 1700: 'Arena', 1710: 'Arena', 900: 'URF', 1900: 'URF', 2400: 'ARAM Mayhem', 710: "Ranked 5's", 700: 'Clash', 0: 'Custom' }
 const queueLabel = q => QUEUE_LABELS[q] || (q ? 'Other' : 'Custom')
+// Adam's accounts (main first) — the MonkeyDAdam tab splits tracker/stats PER ACCOUNT.
+// Which account played a stored game = whichever of these keys appears in its picks.
+const ADAM_KEYS = ['monkeydadam', 'shinytinkaton', 'auto10deaths']
+const adamAcctOf = g => ADAM_KEYS.find(k => (g.picks || {})[k]) || 'monkeydadam'
+const adamAcctDisp = k => (roster.find(p => p.name === k) || {}).display || k
 let soloSide = 'red'        // which side new clicks fill: 'blue'=your team, 'red'=enemy
 // Which champion tags are relevant to each role (for solo recommendations)
 const ROLE_TAGS = {
@@ -1530,7 +1536,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.adamalt2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-03.acctsplit'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2337,13 +2343,19 @@ function renderTracker(el) {
   const shown = mainTab === 'adam' ? roster.filter(p => p.name === 'monkeydadam' || p.adamOnly) : roster.filter(p => !p.adamOnly)
   let cards
   if (mainTab === 'adam') {
-    const byQ = {}
-    for (const g of games) { const l = queueLabel(g.q); const r = byQ[l] = byQ[l] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++ }
-    cards = Object.entries(byQ).sort((a, b) => b[1].games - a[1].games).map(([lbl, r]) => {
+    // SPLIT PER ACCOUNT: each card is one account × one game mode, with that account's own W/L.
+    const byK = {}
+    for (const g of games) {
+      const acct = adamAcctOf(g), l = queueLabel(g.q)
+      const r = byK[acct + '|' + l] = byK[acct + '|' + l] || { acct, lbl: l, games: 0, wins: 0 }
+      r.games++; if (g.win) r.wins++
+    }
+    const acctOrder = k => { const i = ADAM_KEYS.indexOf(k); return i < 0 ? 9 : i }
+    cards = Object.values(byK).sort((a, b) => acctOrder(a.acct) - acctOrder(b.acct) || b.games - a.games).map(r => {
       const losses = r.games - r.wins, wr = Math.round(r.wins / r.games * 100)
       return `<div class="track-card">
-        <div class="track-name" title="${lbl}">${lbl}</div>
-        <div class="track-role">MonkeyDAdam</div>
+        <div class="track-name" title="${adamAcctDisp(r.acct)} · ${r.lbl}">${r.lbl}</div>
+        <div class="track-role">${adamAcctDisp(r.acct)}</div>
         <div class="track-rec"><b>${r.wins}-${losses}</b> <span class="${wrCls(wr)}">${wr}%</span></div>
         <div class="track-sub">${r.games} game${r.games !== 1 ? 's' : ''}</div>
       </div>`
@@ -2359,7 +2371,7 @@ function renderTracker(el) {
     </div>`
   }).join('')
   const gamesHtml = games.slice(0, 10).map(g => {
-    const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span>` : ''
+    const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>` : ''
     const champs = shown.filter(p => g.picks[p.name]).map(p => {
       const c = CHAMPS[g.picks[p.name]]
       return c ? `<img class="rg-champ" src="${c.img}" title="${(p.display || p.name)}: ${c.name}" alt="${c.name}"/>` : ''
@@ -2598,24 +2610,37 @@ function renderStatsTab(el) {
 // columns come from the Riot pull's adam bucket (roster-stats.json adam.monkeydadam, keyed by
 // mode label), same fields as the team tabs.
 function renderAdamStats(el, m) {
-  const remote = ((_coworkStats && _coworkStats.adam) || {})['monkeydadam'] || {}
+  // SPLIT PER ACCOUNT: one row per account × game mode. Store (live-recorded games) drives
+  // games/record; the Riot pull's adam bucket (keyed adam[account][modeLabel]) fills the stats.
+  const remoteAll = (_coworkStats && _coworkStats.adam) || {}
   const rec = {}
-  for (const g of Object.values(m)) { const l = queueLabel(g.q); const r = rec[l] = rec[l] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++ }
-  const labels = [...new Set([...Object.keys(rec), ...Object.keys(remote)])].sort((a, b) => ((rec[b] || {}).games || 0) - ((rec[a] || {}).games || 0))
+  for (const g of Object.values(m)) {
+    const key = adamAcctOf(g) + '|' + queueLabel(g.q)
+    const r = rec[key] = rec[key] || { games: 0, wins: 0 }
+    r.games++; if (g.win) r.wins++
+  }
+  const keys = new Set(Object.keys(rec))
+  for (const acct of ADAM_KEYS) for (const l in (remoteAll[acct] || {})) keys.add(acct + '|' + l)
+  const acctOrder = k => { const i = ADAM_KEYS.indexOf(k); return i < 0 ? 9 : i }
+  const sorted = [...keys].sort((a, b) => {
+    const [aa, al] = a.split('|'), [ba, bl] = b.split('|')
+    return acctOrder(aa) - acctOrder(ba) || ((rec[b] || {}).games || 0) - ((rec[a] || {}).games || 0) || al.localeCompare(bl)
+  })
   const c = v => (v == null || v === '') ? '<span class="st-pend">—</span>' : v
   const wrCls = w => w >= 50 ? 'good' : 'bad'
-  const rows = labels.map(l => {
-    const s = remote[l] || {}
-    const r = rec[l] || { games: 0, wins: 0 }
+  const rows = sorted.map(key => {
+    const [acct, l] = key.split('|')
+    const s = (remoteAll[acct] || {})[l] || {}
+    const r = rec[key] || { games: 0, wins: 0 }
     const g = r.games || s.games || 0
     const wr = r.games ? Math.round(r.wins / r.games * 100) : (s.wr || 0)
-    return `<tr class="${g ? '' : 'st-empty'}"><td class="st-pl">${l}</td><td>${g || '—'}</td><td class="${g ? wrCls(wr) : ''}">${g ? wr + '%' : '—'}</td>${STAT_COLS.map(([k]) => `<td>${c(s[k])}</td>`).join('')}</tr>`
+    return `<tr class="${g ? '' : 'st-empty'}"><td class="st-pl">${adamAcctDisp(acct)}</td><td>${l}</td><td>${g || '—'}</td><td class="${g ? wrCls(wr) : ''}">${g ? wr + '%' : '—'}</td>${STAT_COLS.map(([k]) => `<td>${c(s[k])}</td>`).join('')}</tr>`
   }).join('')
   el.innerHTML = `<div class="st-wrap">
-    <div class="st-title">📈 Stats · MonkeyDAdam <span class="ec-sub">per game mode · fresh start 7/3</span></div>
-    <table class="st-table"><thead><tr><th>Game Mode</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    ${labels.length ? '' : '<div class="empty-msg">No games recorded yet — play anything (solo/duo, ARAM, normals, partial-stack flex) with the companion running and it counts from now.</div>'}
-    <div class="st-note">Tracks <b>MonkeyDAdam only</b>, split by game mode. Games/record count live as you play; detailed stats fill in on each Riot key refresh. Started fresh 2026-07-03 — no old games pulled.</div>
+    <div class="st-title">📈 Stats · MonkeyDAdam <span class="ec-sub">per account · per game mode · fresh start 7/3</span></div>
+    <table class="st-table"><thead><tr><th>Account</th><th>Game Mode</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+    ${sorted.length ? '' : '<div class="empty-msg">No games recorded yet — play anything (solo/duo, ARAM, normals, partial-stack flex) on any of your accounts with the companion running and it counts from now.</div>'}
+    <div class="st-note">Each row is one <b>account × game mode</b> — accounts are never mixed. Games/record count live as you play; detailed stats fill in on each Riot key refresh. Started fresh 2026-07-03 — no old games pulled.</div>
   </div>`
   ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })
 }

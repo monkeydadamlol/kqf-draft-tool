@@ -233,13 +233,14 @@ async function main() {
     // Adam's off-accounts count toward the MonkeyDAdam bucket too (tab-only; NOT part of the
     // team roster / full-roster detection). shinytinkaton#0959 verified 2026-07-03.
     const ADAM_ALT_ACCOUNTS = [{ name: 'shinytinkaton', tag: '0959' }, { name: 'auto10deaths', tag: 'NA1' }];
-    const adamPuuids = [soloPuuid];
+    // [puuid, accountKey] pairs — stats/pools/picks are keyed PER ACCOUNT (never mixed).
+    const adamPuuids = [[soloPuuid, 'monkeydadam']];
     for (const alt of ADAM_ALT_ACCOUNTS) {
       const a = await getJSON(`https://${REGION}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(alt.name)}/${encodeURIComponent(alt.tag)}`);
       await sleep(GAP);
-      if (a && a.puuid) adamPuuids.push(a.puuid); else console.log(`  ✗ adam alt ${alt.name}#${alt.tag} did not resolve`);
+      if (a && a.puuid) adamPuuids.push([a.puuid, alt.name.toLowerCase()]); else console.log(`  ✗ adam alt ${alt.name}#${alt.tag} did not resolve`);
     }
-    for (const pu of adamPuuids)
+    for (const [pu, acct] of adamPuuids)
     for (let start = 0; start < ADAM_DEPTH; start += 100) {
       const cnt = Math.min(100, ADAM_DEPTH - start);
       const ids = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/by-puuid/${pu}/ids?start=${start}&count=${cnt}`);
@@ -255,15 +256,15 @@ async function main() {
         if (!me) continue;
         n++;
         bA.record.games++; if (me.win) bA.record.wins++;
-        const pool = bA.pools['monkeydadam'] = bA.pools['monkeydadam'] || {};
+        const pool = bA.pools[acct] = bA.pools[acct] || {};
         const c = pool[me.championId] = pool[me.championId] || { championId: me.championId, games: 0, wins: 0 };
         c.games++; if (me.win) c.wins++;
-        ;(bA.games = bA.games || []).push({ id, win: !!me.win, date: end, picks: { monkeydadam: me.championId }, bans: { our: [], their: [] } });
-        // Stats keyed per GAME MODE (Solo/Duo, ARAM, Arena …) — the MonkeyDAdam Stats tab shows
-        // a row per mode, not per position. Team totals = his 5-man team that game.
+        ;(bA.games = bA.games || []).push({ id, win: !!me.win, date: end, picks: { [acct]: me.championId }, bans: { our: [], their: [] } });
+        // Stats keyed per ACCOUNT + GAME MODE (Solo/Duo, ARAM, Arena …) — the MonkeyDAdam Stats
+        // tab shows a row per account × mode, never mixed. Team totals = his 5-man team that game.
         const mates = md.info.participants.filter(p => p.teamId === me.teamId);
         const durMin = (md.info.gameDuration || 0) / 60;
-        const g = acc('adam', 'monkeydadam', queueLabel(md.info.queueId));
+        const g = acc('adam', acct, queueLabel(md.info.queueId));
         g.games++; if (me.win) g.wins++;
         g.k += me.kills || 0; g.d += me.deaths || 0; g.a += me.assists || 0;
         g.gold += me.goldEarned || 0; g.dmg += me.totalDamageDealtToChampions || 0;
