@@ -453,6 +453,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
     <button class="pv-btn" id="pv-tracker" onclick="setPoolView('tracker')" title="Team & per-player records + match history for this mode">Tracker</button>
     <button class="pv-btn" id="pv-enemy" onclick="setPoolView('enemy')" title="Running win/loss vs each enemy champion we've faced">Enemy Champs</button>
     <button class="pv-btn" id="pv-picksbans" onclick="setPoolView('picksbans')" title="Our pick & ban counts, per role, for this mode">Picks & Bans</button>
+    <button class="pv-btn hidden" id="pv-adampicks" onclick="setPoolView('adampicks')" title="Adam's picks, separated by game mode">Picks</button>
     <button class="pv-btn" id="pv-stats" onclick="setPoolView('stats')" title="Per-player stats (from OP.GG)">Stats</button>
   </div>
   <div class="side-select hidden" id="practice-bar">
@@ -1509,7 +1510,7 @@ function mergePool(base, learned, nameKey) {
 function setPoolView(v) {
   if (v === 'stats' && typeof refreshStatsErrors === 'function') refreshStatsErrors()   // retry any op.gg misses
   poolView = v
-  const tabs = { 'pv-opgg': 'opgg', 'pv-draft': 'drafttool', 'pv-tracker': 'tracker', 'pv-enemy': 'enemy', 'pv-picksbans': 'picksbans', 'pv-stats': 'stats' }
+  const tabs = { 'pv-opgg': 'opgg', 'pv-draft': 'drafttool', 'pv-tracker': 'tracker', 'pv-enemy': 'enemy', 'pv-picksbans': 'picksbans', 'pv-adampicks': 'adampicks', 'pv-stats': 'stats' }
   for (const id in tabs) { const el = document.getElementById(id); if (el) el.classList.toggle('active', tabs[id] === v) }
   syncPoolTabLabels()
   applyViewLayout()
@@ -1518,7 +1519,7 @@ function setPoolView(v) {
 window.setPoolView = setPoolView
 // Data views (Tracker/Enemy/Picks&Bans/Stats) cover the whole screen — the draft board only
 // matters on the OP.GG / Flex-Ranked5 pool views, so hide it for the data views.
-const DATA_VIEWS = ['tracker', 'enemy', 'picksbans', 'stats']
+const DATA_VIEWS = ['tracker', 'enemy', 'picksbans', 'adampicks', 'stats']
 function applyViewLayout() {
   const hideMain = mainTab !== 'practice' && DATA_VIEWS.includes(poolView)   // practice always shows the board
   const main = document.querySelector('.main')
@@ -1536,7 +1537,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-04.arenaq'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-04.adampicks'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2130,10 +2131,13 @@ function switchMainTab(tab) {
   document.getElementById('practice-bar')?.classList.toggle('hidden', !isPractice)
   // Blue/Red side selection is MANUAL-ONLY (Practice): live drafts auto-detect our side.
   document.getElementById('side-select')?.classList.toggle('hidden', !isPractice)
-  // MonkeyDAdam tab: no enemy-champ / picks&bans tracking — hide those views.
+  // MonkeyDAdam tab: no enemy-champ / picks&bans tracking — hide those views; its own
+  // Picks view (per game mode) shows instead.
   document.getElementById('pv-enemy')?.classList.toggle('hidden', tab === 'adam')
   document.getElementById('pv-picksbans')?.classList.toggle('hidden', tab === 'adam')
+  document.getElementById('pv-adampicks')?.classList.toggle('hidden', tab !== 'adam')
   if (tab === 'adam' && (poolView === 'enemy' || poolView === 'picksbans')) poolView = 'tracker'
+  if (tab !== 'adam' && poolView === 'adampicks') poolView = 'opgg'
   const strip = document.getElementById('roster-strip')
   if (tab==='solo') {
     strip.classList.remove('visible')
@@ -2219,6 +2223,7 @@ function renderRoster() {
   if (poolView === 'tracker') { renderTracker(el); return }
   if (poolView === 'enemy') { renderEnemyTab(el); return }
   if (poolView === 'picksbans') { renderPicksBansTab(el); return }
+  if (poolView === 'adampicks') { renderAdamPicksTab(el); return }
   if (poolView === 'stats') { renderStatsTab(el); return }
 
   // Display in fixed role order (top→jungle→mid→adc→support); active players first, benched
@@ -2419,13 +2424,25 @@ function renderTracker(el) {
       : ''
     return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}<span class="rg-champs">${champs}</span>${bansHtml}</div>`
   }).join('')
-  el.innerHTML = `<div class="tracker">
-    <div class="track-team">
+  // MonkeyDAdam tab: the header record is PER GAME MODE (never one combined number).
+  const header = mainTab === 'adam'
+    ? (() => {
+        const byM = {}
+        for (const g of games) { const l = queueLabel(g.q); const r = byM[l] = byM[l] || { g: 0, w: 0 }; r.g++; if (g.win) r.w++ }
+        const chips = Object.entries(byM).sort((a, b) => b[1].g - a[1].g).map(([l, r]) => {
+          const wr = Math.round(r.w / r.g * 100)
+          return `<span class="track-team-lbl" style="margin-left:16px">${l}</span><span class="track-team-rec">${r.w}-${r.g - r.w}</span><span class="track-team-wr ${wrCls(wr)}">${wr}%</span>`
+        }).join('')
+        return `<div class="track-team"><span class="track-team-lbl">RECORD · MonkeyDAdam</span>${chips || '<span class="track-team-n">no games yet — counts from 7/3 on</span>'}</div>`
+      })()
+    : `<div class="track-team">
       <span class="track-team-lbl">RECORD · ${modeLbl} · all-time</span>
       <span class="track-team-rec">${all.wins}-${all.losses}</span>
       <span class="track-team-wr ${wrCls(all.wr)}">${all.games ? all.wr + '%' : '—'}</span>
       <span class="track-team-n">${all.games} game${all.games !== 1 ? 's' : ''} · counts forever</span>
-    </div>
+    </div>`
+  el.innerHTML = `<div class="tracker">
+    ${header}
     <div class="track-cards">${cards}</div>
     ${games.length ? `<div class="rg-list-lbl">Match history · last ${Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
     ${all.games ? '' : `<div class="empty-msg">No full-roster ${modeLbl} games yet. Play a full 5-stack with the companion running — it auto-captures live.</div>`}
@@ -2556,6 +2573,43 @@ function renderPicksBansTab(el) {
 // time. Games + win rate come straight from our captures. KDA / Avg K-D-A are per-game numbers we
 // don't capture from the client, so they're filled into an injectable override store
 // (kqf_roster_stats, keyed by mode→player) by the Cowork browser-read — shown as "—" until set.
+// MonkeyDAdam Picks view: every champion Adam has picked, SEPARATED BY GAME MODE (rows are
+// account × mode, never mixed) — pick counts + win-rate bars, from the recorded store
+// (fresh start 7/3, fills live as games are played).
+function renderAdamPicksTab(el) {
+  el.style.display = 'block'
+  const m = ingestGames().adam || {}
+  const by = {}   // acct|modeLabel → { cid: { n, w } }
+  let games = 0
+  for (const g of Object.values(m)) {
+    const acct = adamAcctOf(g), cid = (g.picks || {})[acct]
+    if (cid == null) continue
+    games++
+    const key = acct + '|' + queueLabel(g.q)
+    const b = by[key] = by[key] || {}
+    const r = b[cid] = b[cid] || { n: 0, w: 0 }
+    r.n++; if (g.win) r.w++
+  }
+  const cell = (cid, r) => {
+    const c = CHAMPS[cid]; if (!c) return ''
+    const wr = Math.round(r.w / r.n * 100)
+    return `<div class="pb-cell" title="${c.name}: ${r.w}W ${r.n - r.w}L (${wr}%)"><img src="${c.img}" alt=""/><div class="pb-n">${r.n}</div><div class="pb-bar" title="${wr}% win"><div class="pb-bar-w" style="width:${wr}%"></div></div></div>`
+  }
+  const acctOrder = k => { const i = ADAM_KEYS.indexOf(k); return i < 0 ? 9 : i }
+  const rows = Object.entries(by).sort((a, b) => {
+    const [aa] = a[0].split('|'), [ba] = b[0].split('|')
+    const an = Object.values(a[1]).reduce((s, r) => s + r.n, 0), bn = Object.values(b[1]).reduce((s, r) => s + r.n, 0)
+    return acctOrder(aa) - acctOrder(ba) || bn - an
+  }).map(([key, b]) => {
+    const [acct, lbl] = key.split('|')
+    const cells = Object.entries(b).sort((x, y) => y[1].n - x[1].n).map(([cid, r]) => cell(+cid, r)).join('')
+    return `<div class="pb-row"><div class="pb-lbl">${lbl}<br><span class="pb-tot">${adamAcctDisp(acct)}</span></div><div class="pb-cells">${cells}</div></div>`
+  }).join('')
+  el.innerHTML = `<div class="pb-wrap">
+    <div class="pb-title">PICKS · MonkeyDAdam <span class="ec-sub">per game mode · ${games} game${games !== 1 ? 's' : ''} · fresh start 7/3</span></div>
+    ${rows || '<div class="empty-msg">No picks recorded yet — play any game with the companion running and they show up here, split by game mode.</div>'}
+  </div>`
+}
 function rosterStatsOverride() { try { return JSON.parse(localStorage.getItem('kqf_roster_stats')) || {} } catch { return {} } }
 let _coworkStats = null   // { flex:{nameKey:{...}}, ranked5:{...}, updated } from /api/roster-stats (Cowork)
 // Per-player {games, wins} for a mode from the SAME stats source the Stats tab reads
