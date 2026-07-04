@@ -1536,7 +1536,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-03.acctsplit'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-04.lobbyswap'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1626,6 +1626,40 @@ function setLiveStatus(txt, cls) {
   const el = document.getElementById('live-status'); if (!el) return
   el.className = cls || ''; el.textContent = txt
 }
+// Auto-swap the lineup to WHO'S ACTUALLY IN THE LOBBY: when a full flex/ranked5 lobby is
+// detected (5 roster accounts on our team in champ select), present members go active — subs
+// included — absent ones bench, and client-assigned roles apply. Runs once per distinct lobby
+// (signature), so manual toggles after it fires aren't fought.
+let _lobbySig = ''
+function syncLobbyRoster(s) {
+  if (s.mode !== 'flex' && s.mode !== 'ranked5') return
+  if (!s.fullRoster) return
+  const fold = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const t = (s.teams && s.teams[s.ourSide || mySide]) || {}
+  const entries = (t.picks || []).filter(p => p.name)
+  if (entries.length < 5) return
+  const present = new Map()   // rosterKey → client-assigned role (or null when hidden, e.g. Ranked 5's)
+  for (const e of entries) {
+    const rp = roster.find(p => !p.adamOnly && fold(p.display || p.name) === fold(e.name))
+    if (rp) present.set(rp.name, (e.role && ALL_ROLES.includes(e.role)) ? e.role : null)
+  }
+  if (present.size < 5) return
+  const sig = [...present.keys()].sort().join(',') + '|' + [...present.values()].join(',')
+  if (sig === _lobbySig) return   // this lobby is already applied — don't fight manual tweaks
+  _lobbySig = sig
+  for (const p of roster) if (!p.adamOnly) p.active = present.has(p.name)
+  // Roles: client-provided first; otherwise keep each player's current role if free, then their
+  // default, then whatever's open — so five actives never collide on one slot.
+  const taken = new Set([...present.values()].filter(Boolean))
+  for (const [k, role] of present) {
+    const p = roster.find(pp => pp.name === k); if (!p) continue
+    if (role) { p.role = role; continue }
+    let r = !taken.has(p.role) ? p.role : (!taken.has(p.defaultRole) ? p.defaultRole : ALL_ROLES.find(x => !taken.has(x)))
+    if (r) { taken.add(r); p.role = r }
+  }
+  saveLineup()
+  renderRoster()
+}
 // User's manual pick placements during a live draft (champId → slot, per side). These WIN over
 // the auto-slotting on every live re-sync — set by movePickTo (⇄), cleared on resetDraft.
 let _manualSlots = { blue: {}, red: {} }
@@ -1637,6 +1671,7 @@ function applyLiveDraft(s) {
   if (s.mode !== mainTab) switchMainTab(s.mode)         // follow the live game's mode (sets the right draft order)
   _liveQueueId = s.queueId || null                      // which queue we're drafting for (tailors adam-tab suggestions)
   if (mainTab === 'adam' && s.myRole && ALL_ROLES.includes(s.myRole)) soloRole = s.myRole   // Adam's live role drives his suggestions
+  syncLobbyRoster(s)                                    // full flex/ranked5 lobby → auto-swap who's active + their roles
   applyRosterToTeam()                                   // place our roster names/roles on OUR (now correct) side
   for (const side of ['blue', 'red']) {
     DS[side].picks = [null, null, null, null, null]

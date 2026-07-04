@@ -140,7 +140,7 @@ function parseSession(s) {
     role: POS2ROLE[c.assignedPosition] || null,
     name: c.gameName || c.summonerName || '',     // enemy names are usually hidden (empty) in ranked
     tag: c.tagLine || '',                          // tagline for op.gg scouting (when visible)
-  })).filter(p => p.championId || p.role);
+  })).filter(p => p.championId || p.role || p.name);   // keep name-only entries — the tool reads WHO is in the lobby before picks
   const ab = bansFromActions(s, myCells);
   const teams = {};
   teams[ourSide] = { picks: teamPicks(s.myTeam), bans: mergeBans(s.bans && s.bans.myTeamBans, ab.our) };
