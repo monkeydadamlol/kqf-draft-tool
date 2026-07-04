@@ -290,6 +290,33 @@ async function main() {
     all: shape(all),
     solo,
   };
+
+  // ── NEVER SHRINK: the record counts forever, but Riot's sliding window (MATCH_DEPTH) drops
+  // old games as new ones push in — and transient 429s can hide ids for a run (flex silently
+  // fell 40→29 games once). Union each mode's games with the PREVIOUS roster-data.js by game
+  // id (fresh data wins per game) and rebuild record + pools from the union.
+  let prevRD = null;
+  try { const t = fs.readFileSync(OUT, 'utf8'); const pm = t.match(/=\s*(\{[\s\S]*\})\s*;?\s*$/); if (pm) prevRD = JSON.parse(pm[1]); } catch {}
+  const unionMode = (curB, prevB) => {
+    const by = new Map();
+    for (const g of ((prevB && prevB.games) || [])) if (g && g.id != null) by.set(String(g.id), g);
+    for (const g of ((curB && curB.games) || [])) if (g && g.id != null) by.set(String(g.id), g);
+    const games = [...by.values()].sort((a, z) => (z.date || 0) - (a.date || 0));
+    const pools = {};
+    for (const g of games) for (const k in (g.picks || {})) {
+      const cid = g.picks[k];
+      const pool = pools[k] = pools[k] || {};
+      const c = pool[cid] = pool[cid] || { championId: cid, games: 0, wins: 0 };
+      c.games++; if (g.win) c.wins++;
+    }
+    return { record: { games: games.length, wins: games.filter(g => g.win).length }, games,
+      pools: Object.fromEntries(Object.entries(pools).map(([k, m2]) =>
+        [k, Object.values(m2).map(c => ({ ...c, winRate: c.games ? Math.round(c.wins / c.games * 100) : 0 })).sort((a, z) => z.games - a.games)])) };
+  };
+  if (prevRD) {
+    for (const m of ['flex', 'ranked5', 'adam', 'other']) payload[m] = unionMode(payload[m], prevRD[m]);
+    payload.all = unionMode({ games: [].concat(payload.flex.games, payload.ranked5.games, payload.other.games) }, null);
+  }
   // Don't clobber good data with an empty pull (transient API issue / key trouble).
   if (all.record.games === 0 && !solo && fs.existsSync(OUT)) { console.error('0 full-roster games and no solo data — keeping existing roster-data.js.'); process.exit(1); }
   fs.writeFileSync(OUT, 'window.ROSTER_DATA = ' + JSON.stringify(payload) + ';\n');
