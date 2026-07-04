@@ -249,7 +249,8 @@ async function main() {
         if (fullTeamIds.has(id)) continue;                 // counted as full-roster flex/ranked5
         const md = await getMatch(id);
         if (!md || !md.info) continue;
-        if (md.info.queueId === RANKED5_QUEUE) continue;   // ranked5 is always the team's
+        // NOTE: q710 is NOT skipped outright — partial-stack scrims (not in fullTeamIds, e.g.
+        // 3 roster + 2 friends) are Adam's games and count here; full scrims are excluded above.
         const end = md.info.gameEndTimestamp || md.info.gameCreation || 0;
         if (end < ADAM_SINCE_MS) continue;                 // fresh start — no old games/stats
         const me = md.info.participants.find(p => p.puuid === pu);

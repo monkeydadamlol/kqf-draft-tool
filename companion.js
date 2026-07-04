@@ -200,7 +200,9 @@ function resolveMode(queueId) { return QUEUE_MODE[queueId] || null; }
 // is 'adam' — the MonkeyDAdam tab tracks Adam across all non-full-team games.
 function bucketMode(queueId, fullRoster) {
   const m = resolveMode(queueId);
-  if (m === 'ranked5') return 'ranked5';
+  // Partial-stack scrims (q710 without 5 roster accounts — e.g. 3 roster + 2 friends) are
+  // Adam's games, not the team's. Live capture sees the lobby, so fullRoster is reliable here.
+  if (m === 'ranked5') return fullRoster ? 'ranked5' : 'adam';
   if (m === 'flex' && fullRoster) return 'flex';
   return 'adam';
 }
@@ -367,13 +369,19 @@ async function reconcileMatchHistory(a) {
       const gid = g.gameId; if (!gid) continue;
       const existing = byId.get(gid);
       if (existing) {
-        // Already saved — but backfill bans if the live capture missed them (e.g. Ranked 5's).
+        // Already saved — backfill anything the live capture missed: bans (Ranked 5's hides
+        // them) and the RESULT (companion/PC closed before game end → result stuck at null).
         const noBans = !((existing.blue && existing.blue.bans || []).length) && !((existing.red && existing.red.bans || []).length);
-        if (noBans && existing.blue && existing.red) {
+        const noResult = existing.result !== 'win' && existing.result !== 'loss';
+        if ((noBans && existing.blue && existing.red) || noResult) {
           const pg = parseGame(g);
-          if (pg && ((pg.blue.bans || []).length || (pg.red.bans || []).length)) {
+          if (pg && noBans && existing.blue && existing.red && ((pg.blue.bans || []).length || (pg.red.bans || []).length)) {
             existing.blue.bans = pg.blue.bans; existing.red.bans = pg.red.bans; dirty = true; changed++;
             console.log(`✓ backfilled bans for game ${gid} from match history`);
+          }
+          if (pg && noResult && (pg.result === 'win' || pg.result === 'loss')) {
+            existing.result = pg.result; dirty = true; changed++;
+            console.log(`✓ backfilled result for game ${gid}: ${pg.result}`);
           }
         }
         watch.savedIds.add(gid); continue;
@@ -382,11 +390,12 @@ async function reconcileMatchHistory(a) {
       if (watch.pending && watch.pending.gameId === gid) continue;   // let the live capture (with pick order) win
       const pg = parseGame(g);
       if (!pg) continue;
-      // Ranked 5's is ALWAYS a full 5-stack, but Riot strips its match history to only our own
-      // player (no teammates/bans) → parseGame can't see a full roster. Still record it (result +
-      // our champ) so the record/history are accurate; full draft only comes from the live capture.
-      // Anything that isn't Ranked 5's or full-roster Flex buckets as 'adam' (MonkeyDAdam tab).
-      const rMode = bucketMode(pg.queueId, pg.fullRoster);
+      // Riot strips q710 match history to only our own player (no teammates/bans) → parseGame
+      // can never see a full roster there, so for RECONCILE we trust the queue and keep q710 as
+      // ranked5. The LIVE capture (which sees the whole lobby) is the authority for partial-stack
+      // scrims and buckets those 'adam' itself — existing entries are never re-moded here.
+      // Anything else that isn't full-roster Flex buckets as 'adam' (MonkeyDAdam tab).
+      const rMode = resolveMode(pg.queueId) === 'ranked5' ? 'ranked5' : bucketMode(pg.queueId, pg.fullRoster);
       // Adam-bucket = fresh start: never backfill his old games from match history.
       if (rMode === 'adam' && (!pg.date || pg.date < ADAM_SINCE)) { watch.savedIds.add(gid); continue; }
       const isR5 = rMode === 'ranked5';
@@ -528,7 +537,9 @@ http.createServer(async (req, res) => {
   // to see the same live state Claude Code sees. If this responds, the companion is up-to-date.
   if (url === '/api/status') {
     const drafts = loadDrafts(), st = loadStats();
-    const byMode = drafts.reduce((a, d) => { const m = resolveMode(d.queueId) || d.mode || '?'; a[m] = (a[m] || 0) + 1; return a; }, {});
+    // The entry's mode tag is the authority (a partial-stack q710/q440 game is 'adam', not the
+    // team's) — queueId is only a fallback for entries predating the tag.
+    const byMode = drafts.reduce((a, d) => { const m = d.mode || resolveMode(d.queueId) || '?'; a[m] = (a[m] || 0) + 1; return a; }, {});
     return J(res, 200, { ok: true, companion: COMPANION_BUILD, contract: '/COWORK.md',
       recordedGames: drafts.length, gamesByMode: byMode,
       statsPlayers: { flex: Object.keys(st.flex || {}).length, ranked5: Object.keys(st.ranked5 || {}).length }, statsUpdated: st.updated || null,
