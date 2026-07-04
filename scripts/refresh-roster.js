@@ -232,6 +232,7 @@ async function main() {
     let n = 0;
     // Adam's off-accounts count toward the MonkeyDAdam bucket too (tab-only; NOT part of the
     // team roster / full-roster detection). shinytinkaton#0959 verified 2026-07-03.
+    const adamSeen = new Map();   // numeric gameId → Riot truth (win, champ, account, queue, date) for healing live-drafts
     const ADAM_ALT_ACCOUNTS = [{ name: 'shinytinkaton', tag: '0959' }, { name: 'auto10deaths', tag: 'NA1' }];
     // [puuid, accountKey] pairs — stats/pools/picks are keyed PER ACCOUNT (never mixed).
     const adamPuuids = [[soloPuuid, 'monkeydadam']];
@@ -256,6 +257,7 @@ async function main() {
         const me = md.info.participants.find(p => p.puuid === pu);
         if (!me) continue;
         n++;
+        adamSeen.set(String(id).replace(/^[A-Za-z]+\d+_/, ''), { win: !!me.win, champId: me.championId, champKey: me.championName || '', acctName: me.riotIdGameName || acct, queueId: md.info.queueId, date: end });
         bA.record.games++; if (me.win) bA.record.wins++;
         const pool = bA.pools[acct] = bA.pools[acct] || {};
         const c = pool[me.championId] = pool[me.championId] || { championId: me.championId, games: 0, wins: 0 };
@@ -279,6 +281,41 @@ async function main() {
       if (!ids || ids.length < cnt) break;
     }
     console.log(`adam (MonkeyDAdam, non-full-team, all queues): ${n} of last ${ADAM_DEPTH} matches`);
+
+    // ── Heal live-drafts.json from Riot truth. Arena/odd-mode results don't parse from the LCU
+    // (captures sit at result null → the store skips them → Tracker/Picks stay empty even while
+    // the Stats tab shows Riot numbers), and the companion can miss a game entirely. Patch null
+    // results + missing picks on existing adam entries, and append minimal entries for missed
+    // games — every key refresh re-syncs the tab's store to Riot.
+    if (adamSeen.size) try {
+      let keyToName = {};   // ddragon numeric key → display name ("MonkeyKing" isn't "Wukong")
+      try {
+        const vs = await getJSON('https://ddragon.leagueoflegends.com/api/versions.json');
+        const cd = await getJSON(`https://ddragon.leagueoflegends.com/cdn/${vs[0]}/data/en_US/champion.json`);
+        for (const k in cd.data) keyToName[cd.data[k].key] = cd.data[k].name;
+      } catch {}
+      const champName = i => keyToName[String(i.champId)] || i.champKey;
+      const DRAFTS = path.resolve(__dirname, '..', 'live-drafts.json');
+      const drafts = JSON.parse(fs.readFileSync(DRAFTS, 'utf8'));
+      const byNum = new Map(drafts.map(d => [String(d.gameId).replace(/^[A-Za-z]+\d+_/, ''), d]));
+      let healed = 0, added = 0;
+      for (const [num, info] of adamSeen) {
+        const e = byNum.get(num);
+        if (e) {
+          if (e.result !== 'win' && e.result !== 'loss') { e.result = info.win ? 'win' : 'loss'; healed++; }
+          const side = e[e.ourSide || 'blue'] = e[e.ourSide || 'blue'] || { picks: [], bans: [], names: [] };
+          if (!(side.picks || []).some(Boolean) && champName(info)) { side.picks = [champName(info)]; side.names = [info.acctName]; healed++; }
+        } else {
+          drafts.unshift({ gameId: Number(num) || num, queueId: info.queueId, date: new Date(info.date).toISOString(),
+            mode: 'adam', ourSide: 'blue', result: info.win ? 'win' : 'loss', live: false,
+            blue: { picks: [champName(info)].filter(Boolean), bans: [], names: [info.acctName] },
+            red: { picks: [], bans: [], names: [] },
+            notes: 'Recovered from Riot match-v5 (MonkeyDAdam)' });
+          added++;
+        }
+      }
+      if (healed || added) { fs.writeFileSync(DRAFTS, JSON.stringify(drafts, null, 2)); console.log(`adam heal: ${healed} patch(es), ${added} added to live-drafts.json`); }
+    } catch (e) { console.log('adam heal skipped:', e.message); }
   }
 
   const payload = {
