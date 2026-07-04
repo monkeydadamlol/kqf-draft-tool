@@ -1537,7 +1537,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-04.adampicks'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-04.nobans'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2418,7 +2418,8 @@ function renderTracker(el) {
     }).join('')
     const d = g.date ? new Date(g.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
     // Our bans, in draft order (match-v5 gives ban order via pickTurn; pick order isn't available).
-    const ourBans = (g.bans && g.bans.our) || []
+    // MonkeyDAdam tab: bans aren't tracked — the rows show only result/type/account/champ.
+    const ourBans = mainTab === 'adam' ? [] : (g.bans && g.bans.our) || []
     const bansHtml = ourBans.length
       ? `<span class="rg-bans"><span class="rg-bans-lbl">BANS</span>${ourBans.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="Ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
       : ''
