@@ -39,7 +39,7 @@ const ADAM_DEPTH = 60;          // how many of Adam's recent matches (all queues
 const ADAM_SINCE_MS = Date.parse('2026-07-03T12:00:00Z');   // MonkeyDAdam tab starts FRESH — no older games/stats
 // Game-mode labels for the MonkeyDAdam bucket — stats are keyed per MODE (not per role).
 // Must match QUEUE_LABELS in draft-tool.html so the Stats tab rows line up.
-const QUEUE_LABELS = { 420: 'Solo/Duo', 440: 'Flex (partial)', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 480: 'Swiftplay', 450: 'ARAM', 720: 'ARAM Clash', 100: 'ARAM', 1700: 'Arena', 1710: 'Arena', 900: 'URF', 1900: 'URF', 2400: 'ARAM Mayhem', 700: 'Clash', 0: 'Custom' };
+const QUEUE_LABELS = { 420: 'Solo/Duo', 440: 'Flex (partial)', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 480: 'Swiftplay', 450: 'ARAM', 720: 'ARAM Clash', 100: 'ARAM', 1700: 'Arena', 1710: 'Arena', 1750: 'Arena', 900: 'URF', 1900: 'URF', 2400: 'ARAM Mayhem', 710: "Ranked 5's", 700: 'Clash', 0: 'Custom' };   // 710 here = PARTIAL-stack scrims (full ones are excluded); 1750 = current Arena (CHERRY)
 const queueLabel = q => QUEUE_LABELS[q] || (q ? 'Other' : 'Custom');
 const POS = { TOP: 'top', JUNGLE: 'jungle', MIDDLE: 'mid', BOTTOM: 'adc', UTILITY: 'support' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));

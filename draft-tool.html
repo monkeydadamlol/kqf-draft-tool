@@ -1402,9 +1402,9 @@ let soloRole = 'adc'        // the role that player is on this game
 let _liveQueueId = null     // queueId of the live champ select (set by applyLiveDraft)
 // Queues with no strategic draft (random/rotating pools) — suggestions rank by WIN RATE + Adam's
 // pool comfort instead of lane/comp logic. ARAM family + Arena + URF-likes.
-const ARAMISH_QUEUES = new Set([100, 450, 720, 900, 1300, 1700, 1710, 1900, 2400])
+const ARAMISH_QUEUES = new Set([100, 450, 720, 900, 1300, 1700, 1710, 1750, 1900, 2400])   // 1750 = current Arena (CHERRY)
 // Human label for a queueId — shown on the MonkeyDAdam tab so each game says what type it was.
-const QUEUE_LABELS = { 420: 'Solo/Duo', 440: 'Flex (partial)', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 480: 'Swiftplay', 450: 'ARAM', 720: 'ARAM Clash', 100: 'ARAM', 1700: 'Arena', 1710: 'Arena', 900: 'URF', 1900: 'URF', 2400: 'ARAM Mayhem', 710: "Ranked 5's", 700: 'Clash', 0: 'Custom' }
+const QUEUE_LABELS = { 420: 'Solo/Duo', 440: 'Flex (partial)', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 480: 'Swiftplay', 450: 'ARAM', 720: 'ARAM Clash', 100: 'ARAM', 1700: 'Arena', 1710: 'Arena', 1750: 'Arena', 900: 'URF', 1900: 'URF', 2400: 'ARAM Mayhem', 710: "Ranked 5's", 700: 'Clash', 0: 'Custom' }
 const queueLabel = q => QUEUE_LABELS[q] || (q ? 'Other' : 'Custom')
 // Adam's accounts (main first) — the MonkeyDAdam tab splits tracker/stats PER ACCOUNT.
 // Which account played a stored game = whichever of these keys appears in its picks.
@@ -1536,7 +1536,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-04.lobbyswap'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-04.arenaq'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
