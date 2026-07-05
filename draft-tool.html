@@ -1541,7 +1541,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-04.arenaboard'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-04.scrimready'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1653,15 +1653,33 @@ function syncLobbyRoster(s) {
   if (sig === _lobbySig) return   // this lobby is already applied — don't fight manual tweaks
   _lobbySig = sig
   for (const p of roster) if (!p.adamOnly) p.active = present.has(p.name)
-  // Roles: client-provided first; otherwise keep each player's current role if free, then their
-  // default, then whatever's open — so five actives never collide on one slot.
-  const taken = new Set([...present.values()].filter(Boolean))
-  for (const [k, role] of present) {
-    const p = roster.find(pp => pp.name === k); if (!p) continue
-    if (role) { p.role = role; continue }
-    let r = !taken.has(p.role) ? p.role : (!taken.has(p.defaultRole) ? p.defaultRole : ALL_ROLES.find(x => !taken.has(x)))
-    if (r) { taken.add(r); p.role = r }
+  // Roles are assigned GLOBALLY (best of the 5! = 120 permutations), not first-come — lobby
+  // order is arbitrary and a greedy pass scatters people. Weights: client-assigned role is law;
+  // then a SUB joining gets their home role (LP joins to play adc — Adam yields and his
+  // role-keyed prefs pull him to mid); then current role, default role, pref-known roles.
+  const players = [...present.keys()].map(k => roster.find(pp => pp.name === k)).filter(Boolean)
+  const fit = (p, r) => {
+    const s = (present.get(p.name) === r ? 100 : 0)
+      + (p.role === r ? 3 : 0)
+      + (p.isSub && p.defaultRole === r ? 4 : 0)
+      + (p.defaultRole === r ? 2.5 : 0)
+      + ((PLAYER_PREFS[p.name] && PLAYER_PREFS[p.name][r]) ? 2 : 0)
+    // A role the player has NO relationship with costs heavily — better that two flexers each
+    // take a known role (Adam mid + Kyle support) than one keeps his main and the other gets
+    // dumped somewhere he never plays (Kyle mid + Adam support).
+    return s === 0 ? -10 : s
   }
+  let best = null, bestScore = -1
+  const walk = chosen => {
+    if (chosen.length === players.length) {
+      let s = 0; for (let i = 0; i < chosen.length; i++) s += fit(players[i], chosen[i])
+      if (s > bestScore) { bestScore = s; best = [...chosen] }
+      return
+    }
+    for (const r of ALL_ROLES) if (!chosen.includes(r)) { chosen.push(r); walk(chosen); chosen.pop() }
+  }
+  walk([])
+  if (best) players.forEach((p, i) => { p.role = best[i] })
   saveLineup()
   renderRoster()
 }
