@@ -1401,6 +1401,10 @@ let poolView = 'opgg'       // roster card pool source: 'opgg' (soloq) | 'draftt
 const SOLO_PLAYER = 'monkeydadam'
 let soloRole = 'adc'        // the role that player is on this game
 let _liveQueueId = null     // queueId of the live champ select (set by applyLiveDraft)
+let _liveNoDraft = false    // live queue has no strategic draft (ARAM/Arena/URF): no bans shown, slots fit the real team
+let _liveTeamSize = 0       // our team's actual size in that live lobby (Arena isn't 5)
+// Which op.gg win-rate set applies to a queue (OPGG_DATA.modes.arena / .aram from the daily pull).
+const wrSetFor = q => (q === 1700 || q === 1710 || q === 1750) ? 'arena' : (q === 450 || q === 720 || q === 100 || q === 2400) ? 'aram' : null
 // Queues with no strategic draft (random/rotating pools) — suggestions rank by WIN RATE + Adam's
 // pool comfort instead of lane/comp logic. ARAM family + Arena + URF-likes.
 const ARAMISH_QUEUES = new Set([100, 450, 720, 900, 1300, 1700, 1710, 1750, 1900, 2400])   // 1750 = current Arena (CHERRY)
@@ -1537,7 +1541,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-04.nobans'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-04.arenaboard'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1671,6 +1675,9 @@ function applyLiveDraft(s) {
   if (s.ourSide && s.ourSide !== mySide) { mySide = s.ourSide; syncSideButtons() }
   if (s.mode !== mainTab) switchMainTab(s.mode)         // follow the live game's mode (sets the right draft order)
   _liveQueueId = s.queueId || null                      // which queue we're drafting for (tailors adam-tab suggestions)
+  _liveNoDraft = ARAMISH_QUEUES.has(_liveQueueId)       // ARAM/Arena/URF: no bans, team isn't 5
+  const ourEntries = ((s.teams && s.teams[mySide]) || {}).picks || []
+  _liveTeamSize = _liveNoDraft ? Math.max(1, Math.min(5, ourEntries.length)) : 0
   if (mainTab === 'adam' && s.myRole && ALL_ROLES.includes(s.myRole)) soloRole = s.myRole   // Adam's live role drives his suggestions
   syncLobbyRoster(s)                                    // full flex/ranked5 lobby → auto-swap who's active + their roles
   applyRosterToTeam()                                   // place our roster names/roles on OUR (now correct) side
@@ -1679,6 +1686,10 @@ function applyLiveDraft(s) {
     DS[side].bans = [null, null, null, null, null]
     const t = s.teams && s.teams[side]; if (!t) continue
     ;(t.bans || []).slice(0, 5).forEach((id, i) => { DS[side].bans[i] = id || null })
+    if (_liveNoDraft) {   // ARAM/Arena/URF: names come from the lobby itself; positions don't exist
+      DS[side].names = (t.picks || []).slice(0, 5).map(p => p.name || '').concat(['', '', '', '', '']).slice(0, 5)
+      DS[side].roles = [null, null, null, null, null]
+    }
     // 1) The user's manual placements (⇄) are LAW — pin those champs to their chosen slots
     //    first so a live re-sync never snaps a hand-corrected pick back to the wrong position.
     const man = _manualSlots[side] || {}
@@ -3016,6 +3027,7 @@ function resetDraft() {
   banSideActive = null
   _pendingAssign = null
   _manualSlots = { blue: {}, red: {} }                 // new draft — forget last game's manual pin placements
+  _liveNoDraft = false; _liveTeamSize = 0              // back to a normal 5-slot board until the next live queue says otherwise
   if (typeof resetScout === 'function') resetScout()   // clear scouted enemies for a fresh draft
   closeSlotPicker()
   document.getElementById('bsb-blue')?.classList.remove('active')
@@ -4505,24 +4517,34 @@ function getAramSuggestions(used) {
     }
     return 0
   }
+  // Real MODE win rates (op.gg Arena / ARAM statistics, pulled daily) — the whole point: an
+  // Arena suggestion is ranked by ARENA win rate, not Summoner's Rift meta. SR meta is only
+  // the fallback when the mode set doesn't cover a champ (or the queue has no set, e.g. URF).
+  const wrSet = (window.OPGG_DATA && OPGG_DATA.modes && OPGG_DATA.modes[wrSetFor(_liveQueueId)]) || null
   const picks = []
   for (const c of CHAMP_LIST) {
     if (used.has(c.id)) continue
-    const cr = champRoles(c.id)
-    const roles = cr.size ? [...cr] : [primaryRole(c.id)].filter(Boolean)
-    let meta = 0
-    for (const r of roles) { const m = metaForRole(c.id, r); if (m && m.score > meta) meta = m.score }
+    const mwr = wrSet ? wrSet[c.name] : null
+    let meta
+    if (mwr != null) meta = Math.max(0, Math.min(1, (mwr - 44) / 12))   // 44%→0 … 56%→1
+    else {
+      const cr = champRoles(c.id)
+      const roles = cr.size ? [...cr] : [primaryRole(c.id)].filter(Boolean)
+      meta = 0
+      for (const r of roles) { const m = metaForRole(c.id, r); if (m && m.score > meta) meta = m.score }
+    }
     const e = poolBy[c.id]
     const fam = e ? Math.min(1, (e.games / 20) * 0.6 + ((e.winRate || 0) / 100) * 0.4) : 0
     const pb = prefBoost(c.id)
     const score = meta * 0.45 + fam * 0.40 + pb
     const bits = []
+    if (mwr != null) bits.push(`${mwr}% ${label} win rate`)
     if (e && e.games) bits.push(`${e.winRate}% over ${e.games} of your games`)
     if (pb >= .15) bits.push('a comfort pick you vouch for')
     else if (pb > 0) bits.push('in your playable pool')
     picks.push({ id: c.id, score: Math.max(0, Math.round(score * 100)),
-      reason: `${label}: strong current win rate${bits.length ? ' + ' + bits.join(', ') : ''}.`,
-      sub: e && e.games ? `${e.winRate}% · ${e.games}g (you)` : 'meta win rate' })
+      reason: `${label}: ${bits.join(' + ') || 'strong current win rate'}.`,
+      sub: mwr != null ? `${mwr}% ${label}` : (e && e.games ? `${e.winRate}% · ${e.games}g (you)` : 'meta win rate') })
   }
   picks.sort((a, b) => b.score - a.score)
   const list = picks.slice(0, 10)
@@ -4608,7 +4630,10 @@ function renderTeam(side) {
     document.getElementById(`${side}-col`).innerHTML = html
     return
   }
-  if (bansEnabled) {
+  // ARAM/Arena/URF live games have NO ban phase — hide the ban row entirely; and the team
+  // isn't 5 players (Arena), so only render as many slots as the lobby actually has.
+  const noDraft = mainTab === 'adam' && _liveNoDraft
+  if (bansEnabled && !noDraft) {
     html += '<div class="ban-row">'
     for (let i=0;i<5;i++) {
       const cid = team.bans[i], c = cid ? CHAMPS[cid] : null
@@ -4626,7 +4651,8 @@ function renderTeam(side) {
     html += '</div>'
   }
 
-  for (let i=0;i<5;i++) {
+  const slotCount = noDraft && _liveTeamSize ? _liveTeamSize : 5
+  for (let i=0;i<slotCount;i++) {
     const cid = team.picks[i], c = cid ? CHAMPS[cid] : null
     // Picks snap to role slots, so highlight every open slot of the team on the clock
     const isPickActive = step?.team===side && step?.type==='pick' && !c

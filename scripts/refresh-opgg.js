@@ -173,7 +173,21 @@ async function main() {
   }
   console.log(`roster pools: ${Object.keys(pools).map(k => k + ':' + pools[k].length).join(', ')}`);
 
-  const payload = { v: ver, generated: new Date().toISOString(), counters, synergy, stats, itero, pools };
+  // ── Per-MODE champion win rates (Arena / ARAM) — the MonkeyDAdam tab ranks its ARAM/Arena
+  // suggestions by these instead of SR meta. Parsed from op.gg's statistics pages.
+  const modes = {};
+  for (const mode of ['arena', 'aram']) {
+    const h = await getText(`https://op.gg/statistics/champions?mode=${mode}`);
+    if (!h) { console.log(`  ✗ no ${mode} stats page`); continue; }
+    const u = h.replace(/\\"/g, '"');
+    const out = {};
+    const re = /"champion":\{"image_url":"[^"]*","name":"([^"]+)","key":"[^"]+"\},"play":\d+,[^}]*?"win_rate":([\d.]+)/g;
+    let mm; while ((mm = re.exec(u))) out[mm[1]] = +(+mm[2]).toFixed(1);
+    if (Object.keys(out).length) { modes[mode] = out; console.log(`  ${mode} win rates: ${Object.keys(out).length} champs`); }
+    else console.log(`  ✗ ${mode} stats parse found nothing (page layout change?)`);
+  }
+
+  const payload = { v: ver, generated: new Date().toISOString(), counters, synergy, stats, itero, pools, modes };
   fs.writeFileSync(OUT, 'window.OPGG_DATA = ' + JSON.stringify(payload) + ';\n');
   console.log(`Done. counters:${okC} synergy:${okS} stats:${Object.keys(stats).length} champs. Failed slugs: ${fail.join(', ') || 'none'}`);
   console.log(`Wrote ${OUT} (${(fs.statSync(OUT).size / 1024).toFixed(0)} KB)`);
