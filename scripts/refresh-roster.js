@@ -354,6 +354,25 @@ async function main() {
     for (const m of ['flex', 'ranked5', 'adam', 'other']) payload[m] = unionMode(payload[m], prevRD[m]);
     payload.all = unionMode({ games: [].concat(payload.flex.games, payload.ranked5.games, payload.other.games) }, null);
   }
+
+  // ── Heal NULL results on ANY recorded entry from Riot truth — all modes, not just adam.
+  // (E.g. a ranked5 game whose end the companion missed sits at result null and the tracker
+  // skips it, even while the stats already scored it.) The union games lists carry a win flag
+  // per game id; every key refresh re-syncs the recorded entries to that.
+  try {
+    const strip = id => String(id).replace(/^[A-Za-z]+\d+_/, '');
+    const winById = new Map();
+    for (const mo of ['flex', 'ranked5', 'adam', 'other']) for (const g of (payload[mo].games || [])) winById.set(strip(g.id), !!g.win);
+    const DRAFTS = path.resolve(__dirname, '..', 'live-drafts.json');
+    const drafts = JSON.parse(fs.readFileSync(DRAFTS, 'utf8'));
+    let fixed = 0;
+    for (const d of drafts) {
+      if (d.result === 'win' || d.result === 'loss') continue;
+      const w = winById.get(strip(d.gameId));
+      if (w != null) { d.result = w ? 'win' : 'loss'; fixed++; console.log(`✓ healed result for ${d.gameId}: ${d.result}`); }
+    }
+    if (fixed) fs.writeFileSync(DRAFTS, JSON.stringify(drafts, null, 2));
+  } catch (e) { console.log('result heal skipped:', e.message); }
   // Don't clobber good data with an empty pull (transient API issue / key trouble).
   if (all.record.games === 0 && !solo && fs.existsSync(OUT)) { console.error('0 full-roster games and no solo data — keeping existing roster-data.js.'); process.exit(1); }
   fs.writeFileSync(OUT, 'window.ROSTER_DATA = ' + JSON.stringify(payload) + ';\n');
