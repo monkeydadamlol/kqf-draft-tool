@@ -1541,7 +1541,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-04.scrimready'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-05.firepoll'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1579,22 +1579,13 @@ async function saveRiotKey() {
   }
   _companionPresent = true
   const masked = v.slice(0, 11) + '…' + v.slice(-4)
-  const attempt = async () => {
-    const ctrl = new AbortController()
-    const to = setTimeout(() => ctrl.abort(), 440000)   // never hang forever — the deep pull runs up to ~420s server-side
-    try {
-      const r = await fetch('/api/refresh-roster', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ key: v }), signal: ctrl.signal })
-      const d = await r.json().catch(() => ({}))
-      return { ok: r.ok && d.ok, status: r.status, err: d.error || '' }
-    } catch (e) { return { ok: false, status: 0, err: e.name === 'AbortError' ? 'took too long — it may have finished anyway; Dismiss and reload to check' : 'lost connection to companion' } }
-    finally { clearTimeout(to) }
-  }
   _refreshing = true
-  note.textContent = '⏳ Refreshing roster data with this key… (2–4 min — this dismisses itself the moment it finishes)'
+  note.textContent = '⏳ Refreshing roster data… (2–4 min — this dismisses itself the moment it finishes)'
   const before = Date.now()
-  // The popup dismisses off the DATA, not the HTTP response: poll roster-data's timestamp
-  // every 5s and finish the moment it advances. The pull can succeed server-side even when
-  // the response is slow, lost, or the child got killed after writing — this catches all of those.
+  // FIRE-AND-POLL: the companion now ACCEPTS the refresh instantly and runs the pull detached,
+  // so this popup never waits on a long HTTP response (the old design stranded it whenever the
+  // response was slow/lost or the companion restarted mid-run). The ONLY completion signal is
+  // the DATA itself: poll roster-data's timestamp every 5s and dismiss the moment it advances.
   let finished = false
   const fresh = async () => { try { const a = await (await fetch('/api/roster-age', { cache: 'no-store' })).json(); return !!(a && a.generated && new Date(a.generated).getTime() >= before - 5000) } catch { return false } }
   const succeed = () => {
@@ -1604,17 +1595,25 @@ async function saveRiotKey() {
     try { localStorage.setItem('rk_dismissed', new Date().toDateString()) } catch {}
     setTimeout(() => location.reload(), 800)
   }
-  const poll = setInterval(async () => { if (!finished && await fresh()) succeed() }, 5000)
-  let res = await attempt()
-  if (finished) return
-  if (res.ok || await fresh()) return succeed()
-  if (res.status !== 0) { await new Promise(r => setTimeout(r, 2000)); res = await attempt() }   // one retry — clears a transient/rate-limited run
-  if (finished) return
-  clearInterval(poll)
-  _refreshing = false
-  if (res.ok || await fresh()) return succeed()
-  if (res.status === 0) { note.innerHTML = "⚠ Lost the companion mid-refresh — is the <b>Start Draft Tool</b> window still open?"; return }
-  note.innerHTML = `⚠ Refresh failed — sent key <code>${masked}</code>. ${res.err}<br>If that's 401/expired: open <b>developer.riotgames.com</b>, copy the CURRENT key it shows (it changes every time you reload that page), and paste it here right away.`
+  const fail = msg => { if (finished) return; finished = true; clearInterval(poll); _refreshing = false; note.innerHTML = msg }
+  const poll = setInterval(async () => {
+    if (finished) return
+    if (await fresh()) return succeed()
+    if (Date.now() - before > 480000) fail('⚠ The refresh is taking unusually long (8+ min). It may still land — Dismiss and reload in a bit, or paste the key again to retry.')
+  }, 5000)
+  try {
+    const ctrl = new AbortController()
+    const to = setTimeout(() => ctrl.abort(), 30000)    // the accept response is instant now — 30s is generous
+    const r = await fetch('/api/refresh-roster', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ key: v }), signal: ctrl.signal })
+    clearTimeout(to)
+    const d = await r.json().catch(() => ({}))
+    if (finished) return
+    if (r.status === 409) { note.textContent = '⏳ A refresh is already running — waiting for it to finish…'; return }   // poller will dismiss
+    if (!(r.ok && d.ok)) {
+      if (await fresh()) return succeed()
+      return fail(`⚠ Refresh failed — sent key <code>${masked}</code>. ${d.error || ''}<br>If that's 401/expired: open <b>developer.riotgames.com</b>, copy the CURRENT key it shows (it changes every time you reload that page), and paste it here right away.`)
+    }
+  } catch { /* accept-response lost — the poller is the truth; if data lands it dismisses anyway */ }
 }
 function dismissRiotKey() {
   try { localStorage.setItem('rk_dismissed', new Date().toDateString()) } catch {}

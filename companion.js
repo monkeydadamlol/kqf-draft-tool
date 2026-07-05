@@ -10,7 +10,7 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';   // LCU uses a self-signed cert
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 const PORT = process.env.PORT || 5500;
 const ROOT = path.resolve(__dirname);
@@ -494,21 +494,30 @@ http.createServer(async (req, res) => {
       let key = ''; try { key = (JSON.parse(body).key || '').trim(); } catch {}
       if (!/^RGAPI-[0-9a-f-]+$/i.test(key)) return J(res, 400, { ok: false, error: 'That is not a valid RGAPI- key.' });
       // Only ONE refresh at a time — concurrent runs hammer Riot with the same dev key and
-      // rate-limit each other into spurious failures.
-      if (global._refreshRunning) return J(res, 409, { ok: false, error: 'A refresh is already running — give it a moment.' });
-      global._refreshRunning = true;
-      const done = (code, obj) => { global._refreshRunning = false; J(res, code, obj); };
-      execFile(process.execPath, ['scripts/refresh-roster.js'],
-        // Riot's API has valid certs → keep TLS verification ON for the child (only the
-        // LCU needs it relaxed). Key passed as env only; never written to disk.
-        { cwd: ROOT, env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '1', RIOT_KEY: key }, timeout: 420000, maxBuffer: 1 << 20 },   // deep pull (300 matches/player) runs 2-4 min — don't kill it early
-        (err, stdout, stderr) => {
-          if (err) {
-            const lines = ((stderr || err.message) || '').toString().trim().split('\n').filter(l => l.trim());
-            return done(500, { ok: false, error: lines.pop() || 'refresh failed' });
-          }
-          done(200, { ok: true, log: stdout.toString().trim().split('\n').slice(-6) });
-        });
+      // rate-limit each other into spurious failures. Timestamp-based so a stuck flag can't
+      // block forever (and a companion restart clears it anyway).
+      if (global._refreshRunning && Date.now() - global._refreshRunning < 420000)
+        return J(res, 409, { ok: false, error: 'A refresh is already running — give it a moment.' });
+      global._refreshRunning = Date.now();
+      // FIRE-AND-FORGET: respond IMMEDIATELY and run the pull DETACHED — holding this HTTP
+      // response open for the whole 2-4 min pull stranded the popup whenever the response was
+      // slow/lost or the companion restarted mid-run. Detached means even a companion restart
+      // can't kill the pull; the tool watches /api/roster-age for completion (data timestamp),
+      // which is the only signal that can't lie. Child output → refresh-roster.log (gitignored).
+      try {
+        const logFd = fs.openSync(path.join(ROOT, 'refresh-roster.log'), 'w');
+        const child = spawn(process.execPath, ['scripts/refresh-roster.js'],
+          // Riot's API has valid certs → keep TLS verification ON for the child (only the
+          // LCU needs it relaxed). Key passed as env only; never written to disk.
+          { cwd: ROOT, env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '1', RIOT_KEY: key },
+            detached: true, stdio: ['ignore', logFd, logFd] });
+        child.on('exit', () => { global._refreshRunning = 0; });
+        child.unref();
+        J(res, 200, { ok: true, started: true, note: 'refresh running — watch /api/roster-age' });
+      } catch (e) {
+        global._refreshRunning = 0;
+        J(res, 500, { ok: false, error: 'could not start the refresh: ' + String(e.message || e) });
+      }
     });
     return;
   }
