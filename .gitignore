@@ -6,3 +6,5 @@ live-drafts.json
 champ-select-dump.json
 roster-stats.json
 refresh-roster.log
+companion.log
+companion.stop
