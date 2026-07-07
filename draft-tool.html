@@ -1497,8 +1497,9 @@ function displayPool(p) {
   // mode (Flex vs Ranked 5's), from Riot. Strictly mode-specific (empty if none yet).
   if (poolView === 'drafttool') {
     // Champions each player has actually played in FULL-ROSTER games for this mode (live captures),
-    // from the persistent store. Strictly mode-specific.
-    return filterExcluded(p.name, storePool(p.name))
+    // from the persistent store — filtered to the ROLE the card is currently set to (per Adam:
+    // show the champs + win % for the selected role, not every game in the mode).
+    return filterExcluded(p.name, storePool(p.name, p.role))
   }
   // OP.GG view = PURE op.gg ranked pool, most-played first (top 10 shown). No captured merge,
   // so the win rates are exactly op.gg's.
@@ -1541,7 +1542,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-05.firepoll'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-07.rolepool'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2802,6 +2803,7 @@ function setPlayerRole(idx, role) {
   roster[idx].role = role
   saveLineup()                 // remember each player's role for next time
   applyRosterToTeam()
+  renderRoster()               // card pools are role-filtered on the Flex/Ranked 5's view — refresh them
   render()
 }
 window.setPlayerRole = setPlayerRole
@@ -3688,10 +3690,15 @@ function ingestGames() {
 }
 // Per-player champ pool from the persistent store for the CURRENT mode (full-roster games only:
 // Riot pull + live captures). Powers the renamed Flex / Ranked 5's pool view.
-function storePool(nameKey) {
+function storePool(nameKey, role) {
   const s = ingestGames(), m = s[modeKey()] || {}, by = {}
+  const wantRole = role && ALL_ROLES.includes(role) ? role : null
   for (const g of Object.values(m)) {
     const cid = g.picks && g.picks[nameKey]; if (cid == null) continue
+    // Only count games where the player was in the REQUESTED role (per-game roles from the
+    // draft's slot order) — the card's role dropdown decides which slice shows. Games recorded
+    // before per-game roles existed have none and are included rather than hidden.
+    if (wantRole && g.roles && g.roles[nameKey] && g.roles[nameKey] !== wantRole) continue
     const e = by[cid] = by[cid] || { championId: cid, games: 0, wins: 0 }; e.games++; if (g.win) e.wins++
   }
   return Object.values(by).map(e => ({ ...e, winRate: e.games ? Math.round(e.wins / e.games * 100) : 0 })).sort((a, b) => b.games - a.games)
