@@ -152,9 +152,12 @@ async function main() {
     for (const p of ps) { const k = puuidToKey[p.puuid]; if (k) (byTeam[p.teamId] = byTeam[p.teamId] || []).push(p); }
     const team = Object.values(byTeam).find(arr => arr.length >= FULL_ROSTER);   // FULL roster on one team
     if (!team) continue;
-    fullTeamIds.add(id);
     queueTally[md.info.queueId] = (queueTally[md.info.queueId] || 0) + 1;
     const mode = modeFor(md.info.queueId);
+    // Only TEAM modes claim a game away from the adam bucket. A full-roster ARAM Mayhem /
+    // Normal / Clash is still "not full flex or ranked5" by Adam's rule, so it counts on the
+    // MonkeyDAdam tab (the live capture already buckets those entries mode:'adam').
+    if (mode === 'flex' || mode === 'ranked5') fullTeamIds.add(id);
     const b = bucket(mode);
     const won = team[0].win;
     b.record.games++; if (won) b.record.wins++;
