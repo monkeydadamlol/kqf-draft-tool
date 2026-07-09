@@ -1542,7 +1542,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-09.livekey'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-09.fullhist'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2451,7 +2451,10 @@ function renderTracker(el) {
       <div class="track-sub">${r.games} game${r.games !== 1 ? 's' : ''}</div>
     </div>`
   }).join('')
-  const gamesHtml = games.slice(0, 10).map(g => {
+  // Ranked 5's match history shows EVERY recorded game (per Adam, going forward — no backfill);
+  // other tabs keep the last-10 view.
+  const histCap = mainTab === 'ranked5' ? games.length : 10
+  const gamesHtml = games.slice(0, histCap).map(g => {
     const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>` : ''
     const champs = shown.filter(p => g.picks[p.name]).map(p => {
       const c = CHAMPS[g.picks[p.name]]
@@ -2486,7 +2489,7 @@ function renderTracker(el) {
   el.innerHTML = `<div class="tracker">
     ${header}
     <div class="track-cards">${cards}</div>
-    ${games.length ? `<div class="rg-list-lbl">Match history · last ${Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
+    ${games.length ? `<div class="rg-list-lbl">Match history · ${mainTab === 'ranked5' ? 'all ' + games.length + ' games' : 'last ' + Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
     ${all.games ? '' : `<div class="empty-msg">No full-roster ${modeLbl} games yet. Play a full 5-stack with the companion running — it auto-captures live.</div>`}
   </div>`
 }
