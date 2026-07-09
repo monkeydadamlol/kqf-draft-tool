@@ -8,3 +8,4 @@ roster-stats.json
 refresh-roster.log
 companion.log
 companion.stop
+match-cache/

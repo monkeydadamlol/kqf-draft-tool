@@ -1542,7 +1542,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-07.rolepool'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-09.livekey'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1600,8 +1600,20 @@ async function saveRiotKey() {
   const poll = setInterval(async () => {
     if (finished) return
     if (await fresh()) return succeed()
+    // LIVE progress + instant failure: the companion serves the pull's log tail, so this popup
+    // narrates what's happening ("resolved 8/8", "scanning matches…") and reports a FAILED run
+    // the moment it exits (e.g. a brand-new key still activating) instead of spinning blind.
+    try {
+      const st = await (await fetch('/api/refresh-status', { cache: 'no-store' })).json()
+      const lastLine = (st && st.last && st.last.length) ? st.last[st.last.length - 1] : ''
+      if (st && st.running && lastLine) note.textContent = '⏳ Refreshing… ' + lastLine
+      if (st && !st.running && st.exit != null && st.exit !== 0 && st.startedAt && st.startedAt >= before - 60000) {
+        if (await fresh()) return succeed()
+        return fail(`⚠ Refresh FAILED — ${esc(lastLine || 'see refresh-roster.log')}<br>A brand-new key can take a minute or two to ACTIVATE on Riot's side. Wait a moment and hit Save again — the tool now retries activation for ~2½ minutes on its own.`)
+      }
+    } catch {}
     if (Date.now() - before > 480000) fail('⚠ The refresh is taking unusually long (8+ min). It may still land — Dismiss and reload in a bit, or paste the key again to retry.')
-  }, 5000)
+  }, 4000)
   try {
     const ctrl = new AbortController()
     const to = setTimeout(() => ctrl.abort(), 30000)    // the accept response is instant now — 30s is generous

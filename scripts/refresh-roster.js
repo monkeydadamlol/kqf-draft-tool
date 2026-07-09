@@ -56,12 +56,19 @@ async function getJSON(url) {
   }
   return null;
 }
-// Cached match fetch (so solo + roster passes never double-pull the same match).
+// Cached match fetch — in-memory for this run, plus a DISK cache (match-cache/, gitignored):
+// finished matches are immutable, so repeat refreshes skip the network entirely for known
+// games. This is what makes the key-refresh fast after the first deep pull.
 const _matchCache = {};
+const CACHE_DIR = path.resolve(__dirname, '..', 'match-cache');
+try { fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch {}
 async function getMatch(id) {
   if (_matchCache[id] !== undefined) return _matchCache[id];
+  const f = path.join(CACHE_DIR, String(id).replace(/[^\w-]/g, '') + '.json');
+  try { return (_matchCache[id] = JSON.parse(fs.readFileSync(f, 'utf8'))); } catch {}
   const md = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/${id}`);
   await sleep(GAP);
+  if (md && md.info) { try { fs.writeFileSync(f, JSON.stringify(md)); } catch {} }
   return (_matchCache[id] = md);
 }
 function modeFor(q) { return q === FLEX_QUEUE ? 'flex' : q === RANKED5_QUEUE ? 'ranked5' : 'other'; }
@@ -72,7 +79,7 @@ async function main() {
   // side. So retry the whole account resolution a few times before declaring the key bad —
   // this self-heals the "paste a fresh key → 401 → works a minute later" case.
   const resolved = new Set();   // p.key of accounts already resolved (so retries only re-try stragglers)
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 8; attempt++) {
     fails = [];
     for (const p of ROSTER.filter(p => !resolved.has(p.key))) {   // only the ones not resolved yet
       const a = await getJSON(`https://${REGION}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(p.name)}/${encodeURIComponent(p.tag)}`);
@@ -82,9 +89,12 @@ async function main() {
     }
     if (fails.length === 0) break;                                // everyone resolved
     const s = (fails[0] && fails[0].status) || 0;
-    if ((s === 401 || s === 403 || s === 429) && attempt < 3) {   // transient / key still activating — retry stragglers
-      console.log(`${fails.length} account(s) failed (HTTP ${s}) — key may still be activating; retrying those in 7s (attempt ${attempt}/3)…`);
-      await sleep(7000);
+    // A FRESH dev key can take 1-3 MINUTES to activate across Riot's shards (observed: 5/8
+    // accounts still 401 twenty seconds after paste). Be patient — bailing early wrote nothing
+    // and stranded the refresh popup. Up to ~2.5 min of straggler retries.
+    if ((s === 401 || s === 403 || s === 429) && attempt < 8) {
+      console.log(`${fails.length} account(s) failed (HTTP ${s}) — fresh keys take a minute or two to activate; retrying (attempt ${attempt}/8)…`);
+      await sleep(15000);
       continue;
     }
     break;   // non-transient (e.g. 404 name change) → proceed with whoever resolved

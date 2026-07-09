@@ -511,9 +511,10 @@ http.createServer(async (req, res) => {
           // LCU needs it relaxed). Key passed as env only; never written to disk.
           { cwd: ROOT, env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '1', RIOT_KEY: key },
             detached: true, stdio: ['ignore', logFd, logFd] });
-        child.on('exit', () => { global._refreshRunning = 0; });
+        global._refreshExit = null;   // null = running; set to the exit code when the child ends
+        child.on('exit', c => { global._refreshRunning = 0; global._refreshExit = (c == null ? 1 : c); });
         child.unref();
-        J(res, 200, { ok: true, started: true, note: 'refresh running — watch /api/roster-age' });
+        J(res, 200, { ok: true, started: true, note: 'refresh running — watch /api/refresh-status + /api/roster-age' });
       } catch (e) {
         global._refreshRunning = 0;
         J(res, 500, { ok: false, error: 'could not start the refresh: ' + String(e.message || e) });
@@ -553,6 +554,15 @@ http.createServer(async (req, res) => {
       recordedGames: drafts.length, gamesByMode: byMode,
       statsPlayers: { flex: Object.keys(st.flex || {}).length, ranked5: Object.keys(st.ranked5 || {}).length }, statsUpdated: st.updated || null,
       endpoints: ['GET /api/live-drafts', 'POST /api/add-game', 'GET /api/roster-stats', 'POST /api/set-roster-stats'] });
+  }
+  // Live refresh progress — the popup shows the pull's latest log line while it runs and can
+  // report a FAILURE instantly (e.g. key not activated yet) instead of spinning blind.
+  if (url === '/api/refresh-status') {
+    let lines = [];
+    try { lines = fs.readFileSync(path.join(ROOT, 'refresh-roster.log'), 'utf8').trim().split('\n').filter(l => l.trim()); } catch {}
+    const running = !!(global._refreshRunning && global._refreshExit == null && Date.now() - global._refreshRunning < 900000);
+    return J(res, 200, { running, exit: global._refreshExit == null ? null : global._refreshExit,
+      startedAt: global._refreshRunning || null, last: lines.slice(-3) });
   }
   // Roster-data freshness — the tool checks this after a key refresh to auto-dismiss the popup even
   // if the refresh HTTP response was slow/lost (the pull can succeed server-side either way).
