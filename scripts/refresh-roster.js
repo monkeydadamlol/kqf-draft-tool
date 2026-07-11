@@ -386,6 +386,68 @@ async function main() {
     }
     if (fixed) fs.writeFileSync(DRAFTS, JSON.stringify(drafts, null, 2));
   } catch (e) { console.log('result heal skipped:', e.message); }
+
+  // ── COACH-MODE enrichment for TEAM games (flex/ranked5, real ids): from cached match-v5,
+  // (a) fill the enemy names Riot hides in champ select (post-game they're public — enables
+  //     scouting repeat opponents), aligned to role order via teamPosition;
+  // (b) attach per-game MACRO: duration, first blood/tower (ours?), dragon/baron/tower counts
+  //     (us-them), and team gold diff @14 from the match TIMELINE (cached like matches).
+  try {
+    const strip = id => String(id).replace(/^[A-Za-z]+\d+_/, '');
+    const getTimeline = async id => {
+      const f = path.join(CACHE_DIR, String(id).replace(/[^\w-]/g, '') + '-tl.json');
+      try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+      const tl = await getJSON(`https://${REGION}.api.riotgames.com/lol/match/v5/matches/${id}/timeline`);
+      await sleep(GAP);
+      if (tl && tl.info) { try { fs.writeFileSync(f, JSON.stringify(tl)); } catch {} }
+      return tl;
+    };
+    const POSORD = { TOP: 0, JUNGLE: 1, MIDDLE: 2, BOTTOM: 3, UTILITY: 4 };
+    const DRAFTS = path.resolve(__dirname, '..', 'live-drafts.json');
+    const drafts = JSON.parse(fs.readFileSync(DRAFTS, 'utf8'));
+    let enriched = 0;
+    for (const d of drafts) {
+      if (d.mode !== 'flex' && d.mode !== 'ranked5') continue;
+      if (/^opgg/.test(String(d.gameId))) continue;                  // synthetic backfills have no match data
+      const mid = /^[A-Za-z]+\d+_/.test(String(d.gameId)) ? String(d.gameId) : 'NA1_' + strip(d.gameId);
+      const md = await getMatch(mid);
+      if (!md || !md.info) continue;
+      let dirty = false;
+      const ourTeamId = (d.ourSide || 'blue') === 'blue' ? 100 : 200;
+      const es = (d.ourSide || 'blue') === 'blue' ? 'red' : 'blue';
+      // (a) enemy names, role-ordered (top→jng→mid→adc→sup)
+      const eSide = d[es] = d[es] || { picks: [], bans: [], names: [] };
+      if (!(eSide.names || []).some(Boolean)) {
+        const foes = md.info.participants.filter(p => p.teamId !== ourTeamId && p.teamPosition)
+          .sort((a, b) => (POSORD[a.teamPosition] ?? 9) - (POSORD[b.teamPosition] ?? 9));
+        if (foes.length === 5) { eSide.names = foes.map(p => (p.riotIdGameName || '') + (p.riotIdTagline ? '#' + p.riotIdTagline : '')); dirty = true; }
+      }
+      // (b) per-game macro — re-derive while gd14 is still missing (timelines need a live key,
+      // so a cache-only/keyless pass fills everything else and gd14 lands on the next fresh key).
+      if (!d.macro || d.macro.gd14 == null) {
+        const ts = md.info.teams || [];
+        const ours = ts.find(t => t.teamId === ourTeamId), them = ts.find(t => t.teamId !== ourTeamId);
+        const ob = k => [((ours || {}).objectives || {})[k]?.kills ?? 0, ((them || {}).objectives || {})[k]?.kills ?? 0];
+        const macro = { dur: Math.round((md.info.gameDuration || 0) / 60),
+          fb: !!(((ours || {}).objectives || {}).champion || {}).first,
+          ft: !!(((ours || {}).objectives || {}).tower || {}).first,
+          drag: ob('dragon'), baron: ob('baron'), tower: ob('tower') };
+        const tl = await getTimeline(mid);
+        const fr = tl && tl.info && tl.info.frames && tl.info.frames[14];
+        if (fr && fr.participantFrames) {
+          let us = 0, en = 0;
+          for (const pid in fr.participantFrames) {
+            const part = md.info.participants[+pid - 1]; if (!part) continue;
+            (part.teamId === ourTeamId ? (us += fr.participantFrames[pid].totalGold || 0) : (en += fr.participantFrames[pid].totalGold || 0));
+          }
+          if (us || en) macro.gd14 = us - en;
+        }
+        d.macro = macro; dirty = true;
+      }
+      if (dirty) enriched++;
+    }
+    if (enriched) { fs.writeFileSync(DRAFTS, JSON.stringify(drafts, null, 2)); console.log(`coach enrich: ${enriched} team game(s) got enemy names / macro`); }
+  } catch (e) { console.log('coach enrich skipped:', e.message); }
   // Don't clobber good data with an empty pull (transient API issue / key trouble).
   if (all.record.games === 0 && !solo && fs.existsSync(OUT)) { console.error('0 full-roster games and no solo data — keeping existing roster-data.js.'); process.exit(1); }
   fs.writeFileSync(OUT, 'window.ROSTER_DATA = ' + JSON.stringify(payload) + ';\n');

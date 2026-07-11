@@ -350,6 +350,9 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .st-table tr.st-empty td{opacity:.4}
 .rg-qtype{font-size:9px;font-weight:700;color:var(--gold-l);border:1px solid var(--gold-d);border-radius:3px;padding:1px 6px;margin-right:6px;white-space:nowrap}
 .rg-acct{font-size:9px;font-weight:600;color:var(--gray-l);border:1px solid var(--line);border-radius:3px;padding:1px 6px;margin-right:6px;white-space:nowrap}
+.rg-macro{font-size:9px;color:var(--gray-l);margin-left:8px;white-space:nowrap}
+.track-cp{font-size:11px;color:var(--txt);background:var(--dark3);border:1px solid var(--line);border-radius:6px;padding:6px 12px;margin:6px 0}
+.st-small{color:#E8B465;font-size:9px;cursor:help}
 .st-table th{text-align:center;color:var(--gray-l);font-weight:600;font-size:10px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td{text-align:center;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td.st-pl{text-align:left;font-weight:700;color:var(--gold-l)}
@@ -1542,7 +1545,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-09.fullhist'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-09.coachmode'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2386,8 +2389,33 @@ function modeGames() {
   const s = ingestGames()
   const m = s[modeKey()] || {}
   return Object.entries(m)
-    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
+    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
+}
+// Counterpick analysis (coach ask): from each captured Ranked 5's draft SEQUENCE, classify every
+// one of our picks as COUNTERPICK (enemy same-role champ was already locked when we picked) or
+// BLIND, and tally W/L per bucket. Roles come from each side's role-ordered picks; enemy roles
+// use the same per-game data the Enemy tab trusts. Only games with a sequence count (live captures).
+function counterpickStats() {
+  const rec = { counter: { w: 0, l: 0 }, blind: { w: 0, l: 0 } }
+  for (const d of historyLoad()) {
+    if ((d.mode || 'flex') !== 'ranked5' || !Array.isArray(d.sequence) || !d.sequence.length) continue
+    if (d.result !== 'win' && d.result !== 'loss') continue
+    const our = d.ourSide || 'blue', them = our === 'blue' ? 'red' : 'blue'
+    const win = d.result === 'win'
+    const roleOf = (side, champ) => { const i = ((d[side] || {}).picks || []).indexOf(champ); return i >= 0 ? ALL_ROLES[i] : null }
+    const enemyLocked = new Set()
+    for (const s of d.sequence) {
+      if (s.type !== 'pick') continue
+      if (s.team === them) { const r = roleOf(them, s.champ); if (r) enemyLocked.add(r) }
+      else {
+        const r = roleOf(our, s.champ); if (!r) continue
+        const t = enemyLocked.has(r) ? rec.counter : rec.blind
+        win ? t.w++ : t.l++
+      }
+    }
+  }
+  return rec
 }
 function renderTracker(el) {
   const modeLbl = modeLabel()
@@ -2456,6 +2484,9 @@ function renderTracker(el) {
   const histCap = mainTab === 'ranked5' ? games.length : 10
   const gamesHtml = games.slice(0, histCap).map(g => {
     const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>` : ''
+    // Coach-mode macro chips (Ranked 5's): duration · first blood/tower · objectives · gold@14.
+    const m9 = g.macro
+    const mChip = mainTab === 'ranked5' && m9 ? `<span class="rg-macro" title="game length · FB=first blood, FT=first tower (ours) · dragons us-them · towers us-them · barons · team gold diff @14min">⏱${m9.dur}m${m9.fb ? ' · FB' : ''}${m9.ft ? ' · FT' : ''} · 🐉${m9.drag[0]}-${m9.drag[1]} · 🏰${m9.tower[0]}-${m9.tower[1]}${(m9.baron[0] + m9.baron[1]) ? ' · 👹' + m9.baron[0] + '-' + m9.baron[1] : ''}${m9.gd14 != null ? ' · @14 ' + (m9.gd14 >= 0 ? '+' : '') + (m9.gd14 / 1000).toFixed(1) + 'k' : ''}</span>` : ''
     const champs = shown.filter(p => g.picks[p.name]).map(p => {
       const c = CHAMPS[g.picks[p.name]]
       return c ? `<img class="rg-champ" src="${c.img}" title="${(p.display || p.name)}: ${c.name}" alt="${c.name}"/>` : ''
@@ -2467,7 +2498,7 @@ function renderTracker(el) {
     const bansHtml = ourBans.length
       ? `<span class="rg-bans"><span class="rg-bans-lbl">BANS</span>${ourBans.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="Ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
       : ''
-    return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}<span class="rg-champs">${champs}</span>${bansHtml}</div>`
+    return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}<span class="rg-champs">${champs}</span>${bansHtml}${mChip}</div>`
   }).join('')
   // MonkeyDAdam tab: the header record is PER GAME MODE (never one combined number).
   const header = mainTab === 'adam'
@@ -2480,14 +2511,29 @@ function renderTracker(el) {
         }).join('')
         return `<div class="track-team"><span class="track-team-lbl">RECORD · MonkeyDAdam</span>${chips || '<span class="track-team-n">no games yet — counts from 7/3 on</span>'}</div>`
       })()
-    : `<div class="track-team">
+    : (() => {
+        // Blue/Red side record (coach ask) — from recorded games that know their side.
+        const sr = { blue: { w: 0, l: 0 }, red: { w: 0, l: 0 } }
+        for (const g of games) if (g.side === 'blue' || g.side === 'red') { g.win ? sr[g.side].w++ : sr[g.side].l++ }
+        const sChip = s => (sr[s].w + sr[s].l) ? `<span class="track-team-lbl" style="margin-left:16px">${s.toUpperCase()} SIDE</span><span class="track-team-rec">${sr[s].w}-${sr[s].l}</span>` : ''
+        return `<div class="track-team">
       <span class="track-team-lbl">RECORD · ${modeLbl} · all-time</span>
       <span class="track-team-rec">${all.wins}-${all.losses}</span>
       <span class="track-team-wr ${wrCls(all.wr)}">${all.games ? all.wr + '%' : '—'}</span>
+      ${sChip('blue')}${sChip('red')}
       <span class="track-team-n">${all.games} game${all.games !== 1 ? 's' : ''} · counts forever</span>
     </div>`
+      })()
+  // Counterpick vs blind W/L (Ranked 5's, per-pick granularity from captured sequences).
+  let cpHtml = ''
+  if (mainTab === 'ranked5') {
+    const cp = counterpickStats()
+    const tot = b => b.w + b.l, pct = b => tot(b) ? Math.round(b.w / tot(b) * 100) : 0
+    if (tot(cp.counter) + tot(cp.blind) > 0) cpHtml = `<div class="track-cp" title="Every one of our picks in captured drafts, classified by whether the enemy's same-role champ was already locked when we picked.">🎯 Picks made AFTER the enemy lane showed (counterpick): <b>${cp.counter.w}-${cp.counter.l}</b> <span class="${wrCls(pct(cp.counter))}">${tot(cp.counter) ? pct(cp.counter) + '%' : '—'}</span> &nbsp;·&nbsp; Blind picks: <b>${cp.blind.w}-${cp.blind.l}</b> <span class="${wrCls(pct(cp.blind))}">${tot(cp.blind) ? pct(cp.blind) + '%' : '—'}</span></div>`
+  }
   el.innerHTML = `<div class="tracker">
     ${header}
+    ${cpHtml}
     <div class="track-cards">${cards}</div>
     ${games.length ? `<div class="rg-list-lbl">Match history · ${mainTab === 'ranked5' ? 'all ' + games.length + ' games' : 'last ' + Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
     ${all.games ? '' : `<div class="empty-msg">No full-roster ${modeLbl} games yet. Play a full 5-stack with the companion running — it auto-captures live.</div>`}
@@ -2724,7 +2770,9 @@ function renderStatsTab(el) {
     const posCell = `<select class="st-pos" onchange="setStatsPos('${esc}',this.value)">${ALL_ROLES.map(r => {
       const gn = (byRole[r] || {}).games; return `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE_LABELS[r] || r}${gn ? ' (' + gn + ')' : ''}</option>`
     }).join('')}</select>`
-    return `<tr class="${g ? '' : 'st-empty'}"><td class="st-pl">${p.display || p.name}</td><td>${posCell}</td><td>${g || '—'}</td><td class="${g ? wrCls(wr) : ''}">${g ? wr + '%' : '—'}</td>${STAT_COLS.map(([k]) => `<td>${g ? c(s[k]) : '<span class="st-pend">—</span>'}</td>`).join('')}</tr>`
+    // Small-sample flag (coach ask): 1-2 games in a position isn't a trend — mark it.
+    const small = g && g < 3 ? ' <span class="st-small" title="Small sample (under 3 games) — treat with caution">⚠</span>' : ''
+    return `<tr class="${g ? '' : 'st-empty'}"><td class="st-pl">${p.display || p.name}</td><td>${posCell}</td><td>${g ? g + small : '—'}</td><td class="${g ? wrCls(wr) : ''}">${g ? wr + '%' : '—'}</td>${STAT_COLS.map(([k]) => `<td>${g ? c(s[k]) : '<span class="st-pend">—</span>'}</td>`).join('')}</tr>`
   }).join('')
   const upd = _coworkStats && _coworkStats.updated ? ' · op.gg ' + new Date(_coworkStats.updated).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
   el.innerHTML = `<div class="st-wrap">
@@ -3690,13 +3738,15 @@ function ingestGames() {
         const rl = captureToGame(d).roles
         if (Object.keys(rl || {}).length && JSON.stringify(rl) !== JSON.stringify(s[mode][k].roles || null)) { s[mode][k].roles = rl; changed = true }
         if (s[mode][k].q == null && d.queueId != null) { s[mode][k].q = d.queueId; changed = true }   // backfill queue type
+        if (s[mode][k].side == null && d.ourSide) { s[mode][k].side = d.ourSide; changed = true }     // backfill blue/red side
+        if (d.macro && JSON.stringify(d.macro) !== JSON.stringify(s[mode][k].macro || null)) { s[mode][k].macro = d.macro; changed = true }   // per-game macro (coach mode)
         continue
       }
       if (d.result !== 'win' && d.result !== 'loss') continue
       const g = captureToGame(d)
       const fp = fpOf(g.picks, d.date)
       if (fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
-      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
+      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
   }
