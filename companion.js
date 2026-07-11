@@ -555,6 +555,26 @@ http.createServer(async (req, res) => {
       statsPlayers: { flex: Object.keys(st.flex || {}).length, ranked5: Object.keys(st.ranked5 || {}).length }, statsUpdated: st.updated || null,
       endpoints: ['GET /api/live-drafts', 'POST /api/add-game', 'GET /api/roster-stats', 'POST /api/set-roster-stats'] });
   }
+  // Tag a recorded game with a LOSS CAUSE (coach mode): the tool prompts after a captured loss
+  // (draft / early / macro / throw) and the tag lives on the entry for later review.
+  if (req.method === 'POST' && url === '/api/game-note') {
+    let body = ''; req.on('data', c => { body += c; if (body.length > 4000) req.destroy(); });
+    req.on('end', () => {
+      try {
+        const p = JSON.parse(body);
+        const cause = String(p.cause || '').slice(0, 40);
+        if (!p.gameId || !cause) throw 0;
+        const strip = id => String(id).replace(/^[A-Za-z]+\d+_/, '');
+        const drafts = loadDrafts();
+        const e = drafts.find(d => strip(d.gameId) === strip(p.gameId));
+        if (!e) return J(res, 404, { ok: false, error: 'game not found' });
+        e.lossCause = cause;
+        fs.writeFileSync(DRAFTS_FILE, JSON.stringify(drafts, null, 2));
+        J(res, 200, { ok: true, gameId: e.gameId, lossCause: cause });
+      } catch { J(res, 400, { ok: false, error: 'bad payload' }); }
+    });
+    return;
+  }
   // Live refresh progress — the popup shows the pull's latest log line while it runs and can
   // report a FAILURE instantly (e.g. key not activated yet) instead of spinning blind.
   if (url === '/api/refresh-status') {

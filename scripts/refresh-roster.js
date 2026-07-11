@@ -422,13 +422,14 @@ async function main() {
           .sort((a, b) => (POSORD[a.teamPosition] ?? 9) - (POSORD[b.teamPosition] ?? 9));
         if (foes.length === 5) { eSide.names = foes.map(p => (p.riotIdGameName || '') + (p.riotIdTagline ? '#' + p.riotIdTagline : '')); dirty = true; }
       }
-      // (b) per-game macro — re-derive while gd14 is still missing (timelines need a live key,
-      // so a cache-only/keyless pass fills everything else and gd14 lands on the next fresh key).
-      if (!d.macro || d.macro.gd14 == null) {
+      // (b) per-game macro — re-derive while gd14/patch are still missing (timelines need a live
+      // key, so a cache-only/keyless pass fills everything else and gd14 lands on the next fresh key).
+      if (!d.macro || d.macro.gd14 == null || !d.macro.patch) {
         const ts = md.info.teams || [];
         const ours = ts.find(t => t.teamId === ourTeamId), them = ts.find(t => t.teamId !== ourTeamId);
         const ob = k => [((ours || {}).objectives || {})[k]?.kills ?? 0, ((them || {}).objectives || {})[k]?.kills ?? 0];
         const macro = { dur: Math.round((md.info.gameDuration || 0) / 60),
+          patch: String(md.info.gameVersion || '').split('.').slice(0, 2).join('.') || null,   // e.g. "16.13"
           fb: !!(((ours || {}).objectives || {}).champion || {}).first,
           ft: !!(((ours || {}).objectives || {}).tower || {}).first,
           drag: ob('dragon'), baron: ob('baron'), tower: ob('tower') };
@@ -436,12 +437,20 @@ async function main() {
         const fr = tl && tl.info && tl.info.frames && tl.info.frames[14];
         if (fr && fr.participantFrames) {
           let us = 0, en = 0;
+          const laneUs = {}, laneThem = {};   // per-lane gold @14 (by teamPosition)
           for (const pid in fr.participantFrames) {
             const part = md.info.participants[+pid - 1]; if (!part) continue;
-            (part.teamId === ourTeamId ? (us += fr.participantFrames[pid].totalGold || 0) : (en += fr.participantFrames[pid].totalGold || 0));
+            const gold = fr.participantFrames[pid].totalGold || 0;
+            const role = POS2ROLE[part.teamPosition];
+            if (part.teamId === ourTeamId) { us += gold; if (role) laneUs[role] = (laneUs[role] || 0) + gold; }
+            else { en += gold; if (role) laneThem[role] = (laneThem[role] || 0) + gold; }
           }
           if (us || en) macro.gd14 = us - en;
+          const laneGd = {};
+          for (const r of ['top', 'jungle', 'mid', 'adc', 'support']) if (laneUs[r] != null && laneThem[r] != null) laneGd[r] = laneUs[r] - laneThem[r];
+          if (Object.keys(laneGd).length) macro.laneGd14 = laneGd;
         }
+        if (d.macro && d.macro.gd14 != null && macro.gd14 == null) { macro.gd14 = d.macro.gd14; macro.laneGd14 = d.macro.laneGd14; }   // never lose earlier timeline data
         d.macro = macro; dirty = true;
       }
       if (dirty) enriched++;

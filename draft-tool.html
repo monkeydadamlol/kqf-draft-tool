@@ -353,6 +353,17 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .rg-macro{font-size:9px;color:var(--gray-l);margin-left:8px;white-space:nowrap}
 .track-cp{font-size:11px;color:var(--txt);background:var(--dark3);border:1px solid var(--line);border-radius:6px;padding:6px 12px;margin:6px 0}
 .st-small{color:#E8B465;font-size:9px;cursor:help}
+.rg-losscause{font-size:9px;font-weight:700;color:#E87A65;border:1px solid #E87A6555;border-radius:3px;padding:1px 6px;margin-right:6px;white-space:nowrap}
+.ko-team{background:var(--dark3);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:8px 0}
+.ko-hdr{font-size:11px;font-weight:700;color:var(--gold-l);margin-bottom:6px}
+.am-t{border-collapse:collapse;margin-top:6px}
+.am-t th,.am-t td{font-size:10px;padding:3px 10px;border:1px solid var(--line);text-align:center}
+.am-t th{color:var(--gray-l);font-weight:600}
+.loss-tag{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--dark2);border:1px solid var(--gold-d);border-radius:8px;padding:10px 14px;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--txt);z-index:900;box-shadow:0 4px 18px #000a}
+.loss-tag.hidden{display:none}
+.ltb{background:var(--dark3);color:var(--gold-l);border:1px solid var(--gold-d);border-radius:5px;font-size:11px;font-weight:700;padding:4px 12px;cursor:pointer}
+.ltb:hover{background:var(--gold-d);color:var(--dark2)}
+.ltb.skip{color:var(--gray-l);border-color:var(--line)}
 .st-table th{text-align:center;color:var(--gray-l);font-weight:600;font-size:10px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td{text-align:center;padding:4px 6px;border-bottom:1px solid var(--line)}
 .st-table td.st-pl{text-align:left;font-weight:700;color:var(--gold-l)}
@@ -1545,7 +1556,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-09.coachmode'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-09.coach2'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1766,10 +1777,42 @@ let _liveInChamp = false, _lastGamePhase = ''
 const IN_GAME_PHASES = ['GameStart', 'InProgress']
 // Game finished (left an in-game phase) → pull the auto-saved result into the tracker and clear
 // the board so the tool is clean and armed for the next draft, hands-free.
+// LOSS TAGGING (coach ask): after a captured team-game loss, prompt Adam to tag the cause
+// (draft / early game / macro / throw) — one click, saved onto the entry via the companion.
+const _lossSkipped = new Set()
+function maybePromptLossTag() {
+  const cutoff = Date.now() - 30 * 60000
+  const d = historyLoad().find(x => (x.mode === 'flex' || x.mode === 'ranked5') && x.result === 'loss'
+    && !x.lossCause && x.gameId != null && !_lossSkipped.has(String(x.gameId)) && new Date(x.date || 0).getTime() >= cutoff)
+  if (!d) return
+  let bar = document.getElementById('loss-tag-bar')
+  if (!bar) {
+    bar = document.createElement('div'); bar.id = 'loss-tag-bar'; bar.className = 'loss-tag'
+    document.body.appendChild(bar)
+  }
+  bar.dataset.gid = d.gameId
+  bar.innerHTML = `<span>📋 That loss — what cost it?</span>` +
+    ['draft', 'early game', 'macro', 'throw'].map(c => `<button class="ltb" onclick="tagLoss('${c}')">${c}</button>`).join('') +
+    `<button class="ltb skip" onclick="tagLoss(null)">skip</button>`
+  bar.classList.remove('hidden')
+}
+async function tagLoss(cause) {
+  const bar = document.getElementById('loss-tag-bar')
+  const gid = bar && bar.dataset.gid
+  if (bar) bar.classList.add('hidden')
+  if (!gid) return
+  if (!cause) { _lossSkipped.add(String(gid)); return }
+  try {
+    await fetch('/api/game-note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameId: gid, cause }) })
+    mergeLiveDrafts()
+  } catch {}
+}
+window.tagLoss = tagLoss
 function readyForNextDraft() {
   let tries = 0
   const pull = () => { mergeLiveDrafts(); if (++tries < 8) setTimeout(pull, 5000) }   // the save lands a few s after game end
   pull()
+  setTimeout(maybePromptLossTag, 12000)   // by then the completed game has been mirrored in
   if (typeof resetDraft === 'function') resetDraft()   // clears picks/bans + scouted enemies
   setLiveStatus('✓ game saved · ready for next draft', 'on')
 }
@@ -2389,7 +2432,7 @@ function modeGames() {
   const s = ingestGames()
   const m = s[modeKey()] || {}
   return Object.entries(m)
-    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
+    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
 }
 // Counterpick analysis (coach ask): from each captured Ranked 5's draft SEQUENCE, classify every
@@ -2416,6 +2459,24 @@ function counterpickStats() {
     }
   }
   return rec
+}
+// Comp archetype W/L matrix (coach ask): our comp's archetype vs theirs, per recorded ranked5
+// game — shows which STYLE matchups we win and lose (e.g. the ~1-4 vs disengage-style comps).
+function archMatrix() {
+  const M = {}
+  for (const d of historyLoad()) {
+    if ((d.mode || 'flex') !== 'ranked5') continue
+    if (d.result !== 'win' && d.result !== 'loss') continue
+    const our = d.ourSide || 'blue', them = our === 'blue' ? 'red' : 'blue'
+    const oi = ((d[our] || {}).picks || []).map(n => NAME_ID[n]).filter(Boolean)
+    const ei = ((d[them] || {}).picks || []).map(n => NAME_ID[n]).filter(Boolean)
+    if (oi.length < 4 || ei.length < 4) continue
+    const oa = compArchetype(profileOfIds(oi)), ea = compArchetype(profileOfIds(ei))
+    const r = M[oa] = M[oa] || {}
+    const c = r[ea] = r[ea] || { w: 0, l: 0 }
+    d.result === 'win' ? c.w++ : c.l++
+  }
+  return M
 }
 function renderTracker(el) {
   const modeLbl = modeLabel()
@@ -2498,7 +2559,8 @@ function renderTracker(el) {
     const bansHtml = ourBans.length
       ? `<span class="rg-bans"><span class="rg-bans-lbl">BANS</span>${ourBans.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="Ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
       : ''
-    return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}<span class="rg-champs">${champs}</span>${bansHtml}${mChip}</div>`
+    const lcChip = !g.win && g.lossCause ? `<span class="rg-losscause" title="tagged loss cause">${esc(g.lossCause)}</span>` : ''
+    return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}${lcChip}<span class="rg-champs">${champs}</span>${bansHtml}${mChip}</div>`
   }).join('')
   // MonkeyDAdam tab: the header record is PER GAME MODE (never one combined number).
   const header = mainTab === 'adam'
@@ -2531,9 +2593,17 @@ function renderTracker(el) {
     const tot = b => b.w + b.l, pct = b => tot(b) ? Math.round(b.w / tot(b) * 100) : 0
     if (tot(cp.counter) + tot(cp.blind) > 0) cpHtml = `<div class="track-cp" title="Every one of our picks in captured drafts, classified by whether the enemy's same-role champ was already locked when we picked.">🎯 Picks made AFTER the enemy lane showed (counterpick): <b>${cp.counter.w}-${cp.counter.l}</b> <span class="${wrCls(pct(cp.counter))}">${tot(cp.counter) ? pct(cp.counter) + '%' : '—'}</span> &nbsp;·&nbsp; Blind picks: <b>${cp.blind.w}-${cp.blind.l}</b> <span class="${wrCls(pct(cp.blind))}">${tot(cp.blind) ? pct(cp.blind) + '%' : '—'}</span></div>`
   }
+  // Comp style matchup matrix (ranked5) — our archetype vs theirs.
+  let amHtml = ''
+  if (mainTab === 'ranked5') {
+    const M = archMatrix()
+    const theirs = [...new Set(Object.values(M).flatMap(r => Object.keys(r)))]
+    if (theirs.length) amHtml = `<div class="track-cp"><b>Comp style record</b> <span class="ec-sub">our comp ↓ vs theirs →</span><table class="am-t"><tr><th></th>${theirs.map(t => `<th>${t}</th>`).join('')}</tr>${Object.entries(M).map(([oa, r]) => `<tr><th>${oa}</th>${theirs.map(t => { const c = r[t]; return `<td class="${c ? (c.w >= c.l ? 'good' : 'bad') : ''}">${c ? c.w + '-' + c.l : '·'}</td>` }).join('')}</tr>`).join('')}</table></div>`
+  }
   el.innerHTML = `<div class="tracker">
     ${header}
     ${cpHtml}
+    ${amHtml}
     <div class="track-cards">${cards}</div>
     ${games.length ? `<div class="rg-list-lbl">Match history · ${mainTab === 'ranked5' ? 'all ' + games.length + ' games' : 'last ' + Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
     ${all.games ? '' : `<div class="empty-msg">No full-roster ${modeLbl} games yet. Play a full 5-stack with the companion running — it auto-captures live.</div>`}
@@ -2606,11 +2676,46 @@ function renderEnemyTab(el) {
     entries.sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l))
     return `<div class="pb-row"><div class="pb-lbl">${lbl}</div><div class="pb-cells">${entries.map(([cid, r]) => cell(+cid, r)).join('')}</div></div>`
   }
+  // THREAT LIST (coach ask): enemy champs we keep facing AND losing to, frequency-weighted —
+  // these are the ban candidates (the ban engine already boosts them via struggleBanBoost).
+  const S = historyStats()
+  const threats = Object.entries(S.enemy || {})
+    .map(([name, r]) => ({ name, w: r.w, l: r.l, n: r.w + r.l }))
+    .filter(t => t.n >= 2 && t.l >= t.w)
+    .sort((a, b) => (b.l - b.w) - (a.l - a.w) || b.n - a.n).slice(0, 10)
+  const threatHtml = threats.length ? `<div class="pb-row"><div class="pb-lbl">☠ THREATS<br><span class="pb-tot">ban candidates</span></div><div class="pb-cells">${threats.map(t => { const id = NAME_ID[t.name], c = id && CHAMPS[id]; return c ? `<div class="ec-cell" title="${t.name}: we are ${t.w}-${t.l} facing it (${t.n} games)"><img src="${c.img}" alt=""/><div class="ec-rec bad">${t.w}-${t.l}</div></div>` : '' }).join('')}</div></div>` : ''
+  // KNOWN OPPONENTS (coach ask): recurring enemy TEAMS (post-game names), with their pick/ban
+  // history vs us — consult pre-draft when you know who you're facing.
+  const teams = {}
+  for (const d of historyLoad()) {
+    if ((d.mode || 'flex') !== modeKey()) continue
+    if (d.result !== 'win' && d.result !== 'loss') continue
+    const es = (d.ourSide || 'blue') === 'blue' ? 'red' : 'blue'
+    const names = ((d[es] || {}).names || []).filter(Boolean)
+    if (names.length < 3) continue
+    const sig = names.slice().sort().join('|')
+    const t = teams[sig] = teams[sig] || { names, games: 0, ourW: 0, picks: {}, bans: {} }
+    t.games++; if (d.result === 'win') t.ourW++
+    for (const c of ((d[es] || {}).picks || []).filter(Boolean)) t.picks[c] = (t.picks[c] || 0) + 1
+    for (const c of ((d[es] || {}).bans || []).filter(Boolean)) t.bans[c] = (t.bans[c] || 0) + 1
+  }
+  const champCells = (obj, max) => Object.entries(obj).sort((x, y) => y[1] - x[1]).slice(0, max)
+    .map(([n, c]) => { const id = NAME_ID[n], ch = id && CHAMPS[id]; return ch ? `<div class="pb-cell" title="${esc(n)} · ${c}x vs us"><img src="${ch.img}" alt=""/><div class="pb-n">${c}</div></div>` : '' }).join('')
+  const koHtml = Object.values(teams).sort((a, b) => b.games - a.games).map(t => {
+    const wr = Math.round(t.ourW / t.games * 100)
+    return `<div class="ko-team">
+      <div class="ko-hdr">🕵 ${t.names.map(esc).join(' · ')} <span class="ec-sub">${t.games} game${t.games !== 1 ? 's' : ''} · we're <b class="${wr >= 50 ? 'good' : 'bad'}">${t.ourW}-${t.games - t.ourW}</b> vs them</span></div>
+      <div class="pb-row"><div class="pb-lbl">Their picks</div><div class="pb-cells">${champCells(t.picks, 14) || '—'}</div></div>
+      ${Object.keys(t.bans).length ? `<div class="pb-row"><div class="pb-lbl">Their bans</div><div class="pb-cells">${champCells(t.bans, 10)}</div></div>` : ''}
+    </div>`
+  }).join('')
   el.style.display = 'block'
   el.innerHTML = `<div class="ec-wrap">
     <div class="ec-title">⚔ Enemy Champions · ${modeLbl} <span class="ec-sub">W/L by the role they played · ${gamesWithData} game${gamesWithData !== 1 ? 's' : ''} with draft data</span></div>
+    ${threatHtml}
     ${gamesWithData ? [['TOP', 'top'], ['JUNGLE', 'jungle'], ['MID', 'mid'], ['BOT', 'adc'], ['SUPPORT', 'support']].map(([l, r]) => row(l, byRole[r])).join('') + row('OTHER', byRole.other)
       : `<div class="empty-msg">No enemy draft data yet for ${modeLbl}. Enemy champions are recorded from games captured live.</div>`}
+    ${koHtml ? `<div class="ec-title" style="margin-top:14px">🕵 Known Opponents <span class="ec-sub">recurring enemy teams (post-game names) — check before drafting into them</span></div>${koHtml}` : ''}
   </div>`
 }
 // ── Picks & Bans tab — our pick counts (per role) + ban counts for this mode. Forever-counting.
@@ -3740,13 +3845,14 @@ function ingestGames() {
         if (s[mode][k].q == null && d.queueId != null) { s[mode][k].q = d.queueId; changed = true }   // backfill queue type
         if (s[mode][k].side == null && d.ourSide) { s[mode][k].side = d.ourSide; changed = true }     // backfill blue/red side
         if (d.macro && JSON.stringify(d.macro) !== JSON.stringify(s[mode][k].macro || null)) { s[mode][k].macro = d.macro; changed = true }   // per-game macro (coach mode)
+        if (d.lossCause && d.lossCause !== s[mode][k].lossCause) { s[mode][k].lossCause = d.lossCause; changed = true }   // loss tag (coach mode)
         continue
       }
       if (d.result !== 'win' && d.result !== 'loss') continue
       const g = captureToGame(d)
       const fp = fpOf(g.picks, d.date)
       if (fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
-      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
+      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, lossCause: d.lossCause || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
   }
