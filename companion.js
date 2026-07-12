@@ -563,14 +563,42 @@ http.createServer(async (req, res) => {
       try {
         const p = JSON.parse(body);
         const cause = String(p.cause || '').slice(0, 40);
-        if (!p.gameId || !cause) throw 0;
+        const verdict = p.verdict && typeof p.verdict === 'object' ? { call: String(p.verdict.call || '').slice(0, 16), q: +p.verdict.q || 0, style: +p.verdict.style || 0 } : null;
+        if (!p.gameId || (!cause && !verdict)) throw 0;
         const strip = id => String(id).replace(/^[A-Za-z]+\d+_/, '');
         const drafts = loadDrafts();
         const e = drafts.find(d => strip(d.gameId) === strip(p.gameId));
         if (!e) return J(res, 404, { ok: false, error: 'game not found' });
-        e.lossCause = cause;
+        if (cause) e.lossCause = cause;
+        if (verdict) e.verdict = verdict;   // end-of-draft call, stored for calibration vs the result
         fs.writeFileSync(DRAFTS_FILE, JSON.stringify(drafts, null, 2));
-        J(res, 200, { ok: true, gameId: e.gameId, lossCause: cause });
+        J(res, 200, { ok: true, gameId: e.gameId, lossCause: e.lossCause || null, verdict: e.verdict || null });
+      } catch { J(res, 400, { ok: false, error: 'bad payload' }); }
+    });
+    return;
+  }
+  // COACH NOTES (Cowork-supplied): opponent draft-habit summaries per team signature, and
+  // per player|champ solo-queue FORM notes. GET returns all; POST merges either section.
+  // Stored in coach-notes.json (gitignored). Shapes:
+  //   { "scout": { "<sorted enemy names joined |>": "habit text" },
+  //     "form":  { "<rosterKey>|<Champ Name>": { "note": "...", "ts": "ISO" } } }
+  const NOTES_FILE = path.join(ROOT, 'coach-notes.json');
+  if (url === '/api/coach-notes' && req.method === 'GET') {
+    let n = { scout: {}, form: {} }; try { n = JSON.parse(fs.readFileSync(NOTES_FILE, 'utf8')); } catch {}
+    return J(res, 200, n);
+  }
+  if (url === '/api/coach-notes' && req.method === 'POST') {
+    let body = ''; req.on('data', c => { body += c; if (body.length > 200000) req.destroy(); });
+    req.on('end', () => {
+      try {
+        const p = JSON.parse(body);
+        let n = { scout: {}, form: {} }; try { n = JSON.parse(fs.readFileSync(NOTES_FILE, 'utf8')); } catch {}
+        n.scout = n.scout || {}; n.form = n.form || {};
+        if (p.scout && typeof p.scout === 'object') for (const k in p.scout) n.scout[k] = String(p.scout[k]).slice(0, 600);
+        if (p.form && typeof p.form === 'object') for (const k in p.form) n.form[k.toLowerCase()] = { note: String((p.form[k] || {}).note || p.form[k]).slice(0, 200), ts: new Date().toISOString() };
+        n.updated = new Date().toISOString();
+        fs.writeFileSync(NOTES_FILE, JSON.stringify(n, null, 2));
+        J(res, 200, { ok: true, scout: Object.keys(n.scout).length, form: Object.keys(n.form).length });
       } catch { J(res, 400, { ok: false, error: 'bad payload' }); }
     });
     return;

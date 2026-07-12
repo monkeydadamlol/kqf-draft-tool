@@ -1556,7 +1556,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-10.lanegd'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-10.coach4'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1808,10 +1808,39 @@ async function tagLoss(cause) {
   } catch {}
 }
 window.tagLoss = tagLoss
+// VERDICT CALIBRATION (coach ask): snapshot the end-of-draft call BEFORE the board resets,
+// then attach it to the captured game once it lands — so the tracker can show how often our
+// draft verdicts actually predict the result.
+let _pendingVerdict = null
+function snapshotVerdict() {
+  if (DS[mySide].picks.filter(Boolean).length < 5 || DS[otherSide()].picks.filter(Boolean).length < 5) return
+  const p = teamProfile(mySide), e = teamProfile(otherSide())
+  const q = draftQualityScore(p) - draftQualityScore(e)
+  const oa = compArchetype(p), ea = compArchetype(e)
+  const style = ARCH_COUNTERS[ea] === oa ? 1 : ARCH_COUNTERS[oa] === ea ? -1 : 0
+  const pts = (q >= 6 ? 1 : q <= -6 ? -1 : 0) + style
+  _pendingVerdict = { call: pts > 0 ? 'favorable' : pts < 0 ? 'unfavorable' : 'even', q, style,
+    fp: DS[mySide].picks.filter(Boolean).map(String).sort().join(','), at: Date.now() }
+}
+async function attachPendingVerdict() {
+  const v = _pendingVerdict
+  if (!v || Date.now() - v.at > 30 * 60000) return
+  const d = historyLoad().find(x => (x.mode === 'flex' || x.mode === 'ranked5') && x.gameId != null && !x.verdict
+    && ((x[x.ourSide || 'blue'] || {}).picks || []).map(n => String(NAME_ID[n] || '')).filter(Boolean).sort().join(',') === v.fp)
+  if (!d) return
+  _pendingVerdict = null
+  try {
+    await fetch('/api/game-note', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gameId: d.gameId, verdict: { call: v.call, q: v.q, style: v.style } }) })
+    mergeLiveDrafts()
+  } catch {}
+}
 function readyForNextDraft() {
+  snapshotVerdict()                       // grab the draft call BEFORE the board clears
   let tries = 0
   const pull = () => { mergeLiveDrafts(); if (++tries < 8) setTimeout(pull, 5000) }   // the save lands a few s after game end
   pull()
+  setTimeout(attachPendingVerdict, 10000) // the capture has landed by then — pin the verdict to it
   setTimeout(maybePromptLossTag, 12000)   // by then the completed game has been mirrored in
   if (typeof resetDraft === 'function') resetDraft()   // clears picks/bans + scouted enemies
   setLiveStatus('✓ game saved · ready for next draft', 'on')
@@ -2432,7 +2461,7 @@ function modeGames() {
   const s = ingestGames()
   const m = s[modeKey()] || {}
   return Object.entries(m)
-    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
+    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, verdict: g.verdict, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
 }
 // Counterpick analysis (coach ask): from each captured Ranked 5's draft SEQUENCE, classify every
@@ -2595,6 +2624,17 @@ function renderTracker(el) {
     const tot = b => b.w + b.l, pct = b => tot(b) ? Math.round(b.w / tot(b) * 100) : 0
     if (tot(cp.counter) + tot(cp.blind) > 0) cpHtml = `<div class="track-cp" title="Every one of our picks in captured drafts, classified by whether the enemy's same-role champ was already locked when we picked.">🎯 Picks made AFTER the enemy lane showed (counterpick): <b>${cp.counter.w}-${cp.counter.l}</b> <span class="${wrCls(pct(cp.counter))}">${tot(cp.counter) ? pct(cp.counter) + '%' : '—'}</span> &nbsp;·&nbsp; Blind picks: <b>${cp.blind.w}-${cp.blind.l}</b> <span class="${wrCls(pct(cp.blind))}">${tot(cp.blind) ? pct(cp.blind) + '%' : '—'}</span></div>`
   }
+  // VERDICT CALIBRATION (coach ask): how often the end-of-draft call predicted the result.
+  let vcHtml = ''
+  if (mainTab === 'ranked5' || mainTab === 'flex') {
+    const vc = { favorable: { w: 0, l: 0 }, even: { w: 0, l: 0 }, unfavorable: { w: 0, l: 0 } }
+    let vN = 0
+    for (const g of games) if (g.verdict && vc[g.verdict.call]) { vN++; g.win ? vc[g.verdict.call].w++ : vc[g.verdict.call].l++ }
+    if (vN >= 2) {
+      const right = vc.favorable.w + vc.unfavorable.l, called = vc.favorable.w + vc.favorable.l + vc.unfavorable.w + vc.unfavorable.l
+      vcHtml = `<div class="track-cp" title="End-of-draft verdicts stored per game vs the actual result — is the draft engine's read trustworthy?">🔮 Verdict calibration: favorable <b>${vc.favorable.w}-${vc.favorable.l}</b> · even <b>${vc.even.w}-${vc.even.l}</b> · unfavorable <b>${vc.unfavorable.w}-${vc.unfavorable.l}</b>${called ? ` — decisive calls right <b>${Math.round(right / called * 100)}%</b>` : ''}</div>`
+    }
+  }
   // Comp style matchup matrix (ranked5) — our archetype vs theirs.
   let amHtml = ''
   if (mainTab === 'ranked5') {
@@ -2604,6 +2644,7 @@ function renderTracker(el) {
   }
   el.innerHTML = `<div class="tracker">
     ${header}
+    ${vcHtml}
     ${cpHtml}
     ${amHtml}
     <div class="track-cards">${cards}</div>
@@ -2703,10 +2744,13 @@ function renderEnemyTab(el) {
   }
   const champCells = (obj, max) => Object.entries(obj).sort((x, y) => y[1] - x[1]).slice(0, max)
     .map(([n, c]) => { const id = NAME_ID[n], ch = id && CHAMPS[id]; return ch ? `<div class="pb-cell" title="${esc(n)} · ${c}x vs us"><img src="${ch.img}" alt=""/><div class="pb-n">${c}</div></div>` : '' }).join('')
+  ensureCoachNotes(() => { if (poolView === 'enemy') renderEnemyTab(el) })
   const koHtml = Object.values(teams).sort((a, b) => b.games - a.games).map(t => {
     const wr = Math.round(t.ourW / t.games * 100)
+    const habit = _coachNotes && _coachNotes.scout && _coachNotes.scout[t.names.slice().sort().join('|')]
     return `<div class="ko-team">
       <div class="ko-hdr">🕵 ${t.names.map(esc).join(' · ')} <span class="ec-sub">${t.games} game${t.games !== 1 ? 's' : ''} · we're <b class="${wr >= 50 ? 'good' : 'bad'}">${t.ourW}-${t.games - t.ourW}</b> vs them</span></div>
+      ${habit ? `<div class="wc-item" style="color:var(--gray-l);margin-bottom:4px">📋 ${esc(habit)}</div>` : ''}
       <div class="pb-row"><div class="pb-lbl">Their picks</div><div class="pb-cells">${champCells(t.picks, 14) || '—'}</div></div>
       ${Object.keys(t.bans).length ? `<div class="pb-row"><div class="pb-lbl">Their bans</div><div class="pb-cells">${champCells(t.bans, 10)}</div></div>` : ''}
     </div>`
@@ -2836,6 +2880,14 @@ function ensureCoworkStats(cb) {
   if (_coworkStats != null || !_companionPresent) return
   _coworkStats = {}
   fetch('/api/roster-stats', { cache: 'no-store' }).then(r => r.json()).then(d => { _coworkStats = d || {}; cb && cb() }).catch(() => {})
+}
+// Coach notes from Cowork: opponent draft habits (per team signature) + player|champ FORM notes
+// from recent solo-queue scouting. Lazy like the stats; additive — empty until Cowork pushes.
+let _coachNotes = null
+function ensureCoachNotes(cb) {
+  if (_coachNotes != null || !_companionPresent) return
+  _coachNotes = { scout: {}, form: {} }
+  fetch('/api/coach-notes', { cache: 'no-store' }).then(r => r.json()).then(d => { _coachNotes = d || { scout: {}, form: {} }; cb && cb() }).catch(() => {})
 }
 let _statsPos = {}        // nameKey -> chosen position on the Stats tab (for players with per-position data)
 function setStatsPos(nameKey, pos) { _statsPos[nameKey] = pos; const el = document.getElementById('roster-cards'); if (el) renderStatsTab(el) }
@@ -3848,13 +3900,14 @@ function ingestGames() {
         if (s[mode][k].side == null && d.ourSide) { s[mode][k].side = d.ourSide; changed = true }     // backfill blue/red side
         if (d.macro && JSON.stringify(d.macro) !== JSON.stringify(s[mode][k].macro || null)) { s[mode][k].macro = d.macro; changed = true }   // per-game macro (coach mode)
         if (d.lossCause && d.lossCause !== s[mode][k].lossCause) { s[mode][k].lossCause = d.lossCause; changed = true }   // loss tag (coach mode)
+        if (d.verdict && JSON.stringify(d.verdict) !== JSON.stringify(s[mode][k].verdict || null)) { s[mode][k].verdict = d.verdict; changed = true }   // draft verdict (calibration)
         continue
       }
       if (d.result !== 'win' && d.result !== 'loss') continue
       const g = captureToGame(d)
       const fp = fpOf(g.picks, d.date)
       if (fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
-      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, lossCause: d.lossCause || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
+      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, lossCause: d.lossCause || null, verdict: d.verdict || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
   }
@@ -4380,6 +4433,14 @@ function getSuggestions() {
         blindRisk = Math.min(0.22, bs.hardCounters * 0.04) * laneW
         timing -= blindRisk
       }
+      // FLEX VALUE (coach ask): early in the draft, a champ that credibly plays multiple roles
+      // hides our intent — the enemy can't counter what they can't read. Weighted UP on red
+      // side, where our early picks are the ones most exposed to blue's answers.
+      let flexVal = 0
+      if (isOurs && ourPicks.length <= 2) {
+        const fx = champFlex(c.id)
+        if (fx > 0.5) flexVal = (fx - 0.5) * (mySide === 'red' ? 0.14 : 0.08)
+      }
       // Off-role discount so a champ out of its main role can't beat a comparable
       // champ playing where it actually belongs.
       const offRolePen = (1 - fit) * 0.16
@@ -4472,7 +4533,7 @@ function getSuggestions() {
       }
       const score = famScore * W.fam + (m.score * fit) * W.meta + proPk * W.pro
                   + (lane || 0) * wLane + comp * wComp + others * wOthers + syn * wSyn
-                  + laneStrEff * 0.06 + timingFit + timing + histBonus + rgPair + archBoost * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) + styleBoost + modeBias + itemBoost + dmgBalance + luluAdj + botAdj + pickOrderAdj + comfortF * 0.03 - cByPen - offRolePen - kitPen
+                  + laneStrEff * 0.06 + timingFit + timing + flexVal + histBonus + rgPair + archBoost * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) + styleBoost + modeBias + itemBoost + dmgBalance + luluAdj + botAdj + pickOrderAdj + comfortF * 0.03 - cByPen - offRolePen - kitPen
       const sc100 = Math.max(0, Math.round(score * 100))
       // GATED player: in the gated mode (e.g. Shane in Ranked 5's), only suggest champs
       // in their vouched pool for their role — don't propose off-pool picks for them.
@@ -4489,6 +4550,10 @@ function getSuggestions() {
         let reason = generatePickReason(c, player, entry, pAlly, pEnemy, isOurs, laneOpp, role, allyByRole)
         if (dmgNeed) reason = `Your comp has no ${dmgNeed} damage — this adds it (so the enemy can't just stack one resist). ` + (reason || '')
         if (botNote) reason = `${botNote.charAt(0).toUpperCase() + botNote.slice(1)}. ` + (reason || '')
+        if (flexVal >= 0.03) reason = (reason ? reason + ' ' : '') + `Flexes ${[...champRoles(c.id)].length || 2} roles — hides your intent${mySide === 'red' ? ' (extra value on red)' : ''}.`
+        // FORM NOTE (Cowork's solo-queue scouting): recent-form intel on this player+champ.
+        const fn = _coachNotes && _coachNotes.form && rolePlayer && _coachNotes.form[(rolePlayer.name + '|' + c.name).toLowerCase()]
+        if (fn && fn.note) reason = `📈 ${fn.note} ` + (reason || '')
         const offTag = fit < 0.6 ? ' · off-role' : ''
         const sub = role.toUpperCase() + offTag
         // Blind-safety tag (coach ask): from the live draft state — lane opp revealed = free
@@ -4574,7 +4639,22 @@ function getSuggestions() {
     const struggle = (mainTab === 'ranked5' || mainTab === 'flex') ? struggleBanBoost(c.id) : 0
     // Light roster note: scaling split-pushers give us trouble — small ban nudge, not heavy.
     const splitPush = SPLIT_PUSHERS.has(c.name) ? 0.05 : 0
-    let banScore = threatToUs * protectW + breakBonus + openBonus
+    // PHASE-2 BAN MODE (coach ask): once our comp is mostly committed (ranked5 second ban
+    // phase), the enemy's remaining power is the COUNTERPICK — boost banning champs that beat
+    // what our still-open roles intend to play (that role player's comfort pick).
+    let denyCounter = 0, denyNote = ''
+    if (mainTab === 'ranked5' && ourPicks.length >= 3 && !enemyBanTurn) {
+      for (const r of openRolesFor(mySide)) {
+        const rp = roster.find(pp => pp.active && !pp.adamOnly && pp.role === r); if (!rp) continue
+        const fav = rosterComfort(rp.name) || (rp.pool || [])[0]; if (!fav) continue
+        if (lanesAs(c.id, r) && beatsInLane(c.id, fav.championId)) {
+          denyCounter = 0.16 * (LANE_COUNTER_W[r] ?? 0.6)
+          denyNote = `Denies the counter to your likely ${r.toUpperCase()} pick (${CHAMPS[fav.championId]?.name || 'comfort'}).`
+          break
+        }
+      }
+    }
+    let banScore = threatToUs * protectW + breakBonus + openBonus + denyCounter
                  + enemyWants * 0.20 + punishesComfort + scoutBoost * 0.6 + antiComp * 1.8 + struggle + sylasProtect + splitPush
                  + mBest.score * 0.07 + proBan * 0.13 + prScore * 0.04   // WR is a light baseline; counters lead
     // ROLE-AWARE BAN FILTER: if the enemy already filled every role this champ plays,
@@ -4594,6 +4674,7 @@ function getSuggestions() {
     if (sylasProtect) { banReason = `Steals your ${CHAMPS[stolenAlly].name}'s ult — ban it to protect your engage.`; banSub = `protects ${CHAMPS[stolenAlly].name}` }
     if (antiComp >= 0.05 && !scoutNote && !sylasProtect) banReason = `Counters your ${ourArchForBan} comp — worth denying. ` + (banReason || '')
     if (struggle > 0) banReason = `Your roster is ${sr.w}-${sr.l} against it — a recurring problem. ` + (banReason || '')
+    if (denyNote) { banReason = denyNote + ' ' + (banReason || ''); if (denyCounter >= 0.1) banSub = 'protects your next pick' }
     if (scoutNote) banReason = banReason ? scoutNote + ' ' + banReason : scoutNote
     // ENEMY BAN PREDICTION — flip to what THEY would ban to deny US (our comfort/strengths).
     if (enemyBanTurn) {
@@ -4888,6 +4969,7 @@ function trimReason(r) {
   return ss[0] + ' ' + (rec || ss[1])
 }
 function renderSuggestions() {
+  ensureCoachNotes(() => renderSuggestions())   // form notes feed pick reasons once loaded
   const sug = getSuggestions()
   // Follow the live draft phase (ban vs pick) automatically — both Flex and Ranked 5's.
   let effTab = 'picks'
@@ -5105,6 +5187,16 @@ function draftQualityScore(p) {
 }
 
 // ── Live team-comp planner (Ranked 5's / Flex team draft) ───────────────────
+// Named comp TEMPLATES (coach ask): a playbook name per archetype + how to finish the build
+// with the remaining picks. Record per template comes from archetypeWinRates (same key).
+const COMP_TEMPLATES = {
+  'Front-to-back': { name: 'Protect the Carry', finish: 'finish with peel (enchanter/warden) and a hypercarry worth protecting' },
+  'Engage':        { name: 'Hard Engage 5v5', finish: 'finish with a 2nd engage threat and follow-up AoE damage' },
+  'Dive':          { name: 'Backline Dive', finish: 'finish with a 2nd diver/assassin and reliable CC to start it' },
+  'Poke/Siege':    { name: 'Poke & Siege', finish: 'finish with long-range poke and disengage to deny their engage' },
+  'Pick':          { name: 'Pick / Catch', finish: 'finish with a catcher (hook/root) and burst to convert picks' },
+  'Flexible':      { name: 'Undeclared', finish: 'commit to a win condition with the next pick' },
+}
 const WINCON = {
   'Poke/Siege':    'Poke them below 50% then siege objectives — avoid even 5v5s.',
   'Dive':          'Set waves, flank, and commit together onto their backline.',
@@ -5358,9 +5450,12 @@ function renderComp() {
           styleLine = `<div class="wc-item" style="color:var(--gray-l)">Your record by comp: ${parts.join(' · ')}${here ? ` — you're <b>${here.w}-${here.l}</b> on ${arch}` : ''}</div>`
         }
       }
+      const tpl = COMP_TEMPLATES[arch]
+      const tplRec = (archetypeWinRates().rec || {})[arch]
       html += `<div class="wc-block ${usCls}">
         <div class="wc-lbl">Your comp plan</div>
-        <div class="wc-item">Building: <b>${arch}</b> · <b>${timingLabel(p.timing)}</b></div>
+        <div class="wc-item">Building: <b>${arch}</b> · <b>${timingLabel(p.timing)}</b>${tpl ? ` — template: <b>“${tpl.name}”</b>${tplRec && tplRec.w + tplRec.l ? ` (our record <b>${tplRec.w}-${tplRec.l}</b>)` : ''}` : ''}</div>
+        ${tpl && p.n < 5 ? `<div class="wc-item" style="color:var(--gray-l)">To complete it: ${tpl.finish}.</div>` : ''}
         <div class="wc-item" style="color:var(--gray-l)">${WINCON[arch]||''} ${timingAdvice(p.timing)}</div>
         ${p.n >= 3 ? `<div class="wc-item" style="color:var(--gray-l)">${powerSpikeWindow(p.timing)}</div>` : ''}
         <div class="wc-item">${needs.length ? 'Need next: ' + needs.slice(0, 2).map((n, i) => (i ? '② ' : '① ') + '<b>' + n + '</b>').join(' · ') : 'Core boxes covered ✓ — now pick for power & matchups'}</div>

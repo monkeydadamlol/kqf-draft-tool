@@ -190,6 +190,22 @@ Champion + summoner names are exact display names. `picks`/`bans` are arrays (or
 picks; ban order for bans). It dedupes by `gameId`, so re-sending is safe. The tracker, Enemy
 Champions, and Picks & Bans tabs update automatically.
 
+## 3) Coach notes → POST /api/coach-notes  (round-4 coach asks — YOUR data to supply on request)
+Two additive note stores the tool displays; push either section, they merge:
+```
+POST http://localhost:5500/api/coach-notes
+{ "scout": { "<sorted enemy names joined with | exactly as in /api/live-drafts>":
+             "pick-order habits, e.g. 'First-picks jungle every game; mid always counterpicks; bans our support twice'" },
+  "form":  { "<rosterKey>|<Champion Name>": "note, e.g. 'Blake 7-1 on GP last 2 weeks in solo'" } }
+```
+- `scout` keys = the enemy TEAM signature: that game's five enemy names (with taglines) sorted
+  and joined with `|` — read them from `/api/live-drafts` entries. Shows on the tool's Known
+  Opponents cards (📋 line).
+- `form` keys = lowercase roster key + `|` + exact champion display name (e.g.
+  `styiebender|Gangplank`). Shows inside pick-suggestion reasons (📈 prefix) when that champ is
+  suggested for that player. Push fresh ones whenever Adam asks for solo-queue form scouting.
+- `GET /api/coach-notes` echoes what's stored.
+
 ## Verify
 - After POSTing stats: `GET http://localhost:5500/api/roster-stats` → echoes what's stored.
 - After adding games: `GET http://localhost:5500/api/live-drafts` → should include the new gameId.
