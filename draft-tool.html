@@ -1556,7 +1556,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-09.coach2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-10.compbrain'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -4489,7 +4489,12 @@ function getSuggestions() {
         if (botNote) reason = `${botNote.charAt(0).toUpperCase() + botNote.slice(1)}. ` + (reason || '')
         const offTag = fit < 0.6 ? ' · off-role' : ''
         const sub = role.toUpperCase() + offTag
-        picks.push({ id: c.id, score: sc100, reason, sub, role, verdict: pickVerdict(sc100) })
+        // Blind-safety tag (coach ask): from the live draft state — lane opp revealed = free
+        // counter window; lane still answerable = blind-safe vs counterpickable by hard counters.
+        const safety = laneOpp ? { t: '🎯 counter window', c: 'var(--green)' }
+          : exposed ? (blindRisk >= 0.08 ? { t: '⚠ counterpickable', c: '#E87A65' } : { t: '🛡 blind-safe', c: 'var(--green)' })
+          : null
+        picks.push({ id: c.id, score: sc100, reason, sub, role, verdict: pickVerdict(sc100), safety })
       }
     }
 
@@ -4871,6 +4876,15 @@ function renderTeam(side) {
   document.getElementById(`${side}-col`).innerHTML = html
 }
 
+// Cap suggestion reasons at TWO sentences (coach ask): the most decisive line comes first as
+// built, and if a later sentence carries a real-game record (scrim W-L), keep THAT as the
+// second — real games beat theory. Champ names already live in the lines themselves.
+function trimReason(r) {
+  const ss = String(r || '').split(/(?<=[.!])\s+/).filter(x => x.trim())
+  if (ss.length <= 2) return r
+  const rec = ss.slice(1).find(s => /\d+-\d+|record|your games|scrim/i.test(s))
+  return ss[0] + ' ' + (rec || ss[1])
+}
 function renderSuggestions() {
   const sug = getSuggestions()
   // Follow the live draft phase (ban vs pick) automatically — both Flex and Ranked 5's.
@@ -4916,12 +4930,12 @@ function renderSuggestions() {
         <span class="sug-num">${i+1}</span>
         <div class="sug-img"><img src="${c.img}" alt="${c.name}"/></div>
         <div class="sug-info">
-          <div class="sug-name">${esc(c.name)}${badge}${verdictTag}</div>
+          <div class="sug-name">${esc(c.name)}${badge}${verdictTag}${(!isBan && s.safety) ? `<span class="verdict-tag" style="color:${s.safety.c};border-color:${s.safety.c}55">${s.safety.t}</span>` : ''}</div>
           <div class="sug-sub ${isBan?'r':''}">${esc(s.sub||'')}</div>
         </div>
         <span class="sug-score" style="color:${scoreColor}">${s.score}</span>
       </div>
-      ${s.reason?`<div class="sug-reason">${s.reason}</div>`:''}
+      ${s.reason?`<div class="sug-reason">${trimReason(s.reason)}</div>`:''}
     </div>`
   })
   const empty = mainTab === 'solo'
@@ -5347,9 +5361,42 @@ function renderComp() {
         <div class="wc-item">Building: <b>${arch}</b> · <b>${timingLabel(p.timing)}</b></div>
         <div class="wc-item" style="color:var(--gray-l)">${WINCON[arch]||''} ${timingAdvice(p.timing)}</div>
         ${p.n >= 3 ? `<div class="wc-item" style="color:var(--gray-l)">${powerSpikeWindow(p.timing)}</div>` : ''}
-        <div class="wc-item">${needs.length ? 'Still need: <b>'+needs.join(', ')+'</b>' : 'Core boxes covered ✓ — now pick for power & matchups'}</div>
+        <div class="wc-item">${needs.length ? 'Need next: ' + needs.slice(0, 2).map((n, i) => (i ? '② ' : '① ') + '<b>' + n + '</b>').join(' · ') : 'Core boxes covered ✓ — now pick for power & matchups'}</div>
         ${styleLine}
       </div>`
+    }
+    // ⚔ STYLE MATCHUP (coach asks): explicit archetype-vs-archetype verdict with each side's
+    // win condition, ingredient chips, OUR scrim history vs their style, the timing gap
+    // (sanity-checked against recorded gold@14), and the disengage-vs-our-engage loss pattern
+    // called out while answers remain.
+    if (p.n >= 3 && e.n >= 3) {
+      const oa = compArchetype(p), ea = compArchetype(e)
+      const verdict = ARCH_COUNTERS[ea] === oa ? ['FAVORABLE', 'var(--green)']
+        : ARCH_COUNTERS[oa] === ea ? ['UNFAVORABLE', '#E87A65'] : ['EVEN', 'var(--gold)']
+      const S = historyStats()
+      const vs = (S.enemyArch || {})[ea]
+      const ours = (archetypeWinRates().rec || {})[oa]
+      const chips = pr => `engage ${pr.engage || 0} · peel ${pr.peel || 0} · CC ${pr.cc || 0} · frontline ${pr.frontline || 0} · threats ${pr.threats || 0}`
+      let inner = `<div class="wc-item"><b>${oa}</b> vs <b>${ea}</b> — <b style="color:${verdict[1]}">${verdict[0]}</b></div>
+        <div class="wc-item" style="color:var(--gray-l)">We win by: ${WINCON[oa] || '—'}</div>
+        <div class="wc-item" style="color:var(--gray-l)">They win by: ${WINCON[ea] || '—'}</div>
+        <div class="wc-item" style="color:var(--gray-d);font-size:10px">us: ${chips(p)} &nbsp;|&nbsp; them: ${chips(e)}</div>`
+      const histBits = []
+      if (vs && vs.w + vs.l) histBits.push(`vs ${ea} comps we're <b>${vs.w}-${vs.l}</b>`)
+      if (ours && ours.w + ours.l) histBits.push(`our ${oa} comps go <b>${ours.w}-${ours.l}</b>`)
+      if (histBits.length) inner += `<div class="wc-item">📚 Scrim history: ${histBits.join(' · ')}.</div>`
+      if (p.timing === 'scaling' && e.timing === 'early') {
+        let sum = 0, n = 0
+        for (const g of Object.values(ingestGames()[modeKey()] || {})) if (g.macro && g.macro.gd14 != null) { sum += g.macro.gd14; n++ }
+        const gd = n >= 3 ? ` (our recorded games average <b>${sum >= 0 ? '+' : ''}${(sum / n / 1000).toFixed(1)}k</b> @14 — plan for it)` : ''
+        inner += `<div class="wc-item" style="color:#E8B465">⏳ Timing gap: they spike FIRST — don't bleed early. ${powerSpikeWindow(p.timing)}${gd}</div>`
+      }
+      const disTools = (e.champs || []).filter(c => PEEL.has(c.id)).map(c => c.name)
+      if ((p.engage >= 2 || oa === 'Engage' || oa === 'Dive') && disTools.length >= 2) {
+        const answersOpen = DS[mySide].picks.filter(Boolean).length < 5
+        inner += `<div class="wc-item" style="color:#E87A65">⚠ Their peel/disengage (${disTools.join(', ')}) blunts our engage — a pattern we LOSE to.${answersOpen ? ' Answers still open: add poke/siege or a flank angle with the remaining picks.' : ''}</div>`
+      }
+      html += `<div class="wc-block ${usCls}"><div class="wc-lbl">⚔ Style matchup</div>${inner}</div>`
     }
     // Compiled from history: enemy champs / comps the roster keeps losing to.
     if (mainTab === 'ranked5' || mainTab === 'flex') {
