@@ -1556,7 +1556,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-10.compbrain'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-10.lanegd'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2546,8 +2546,10 @@ function renderTracker(el) {
   const gamesHtml = games.slice(0, histCap).map(g => {
     const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>` : ''
     // Coach-mode macro chips (Ranked 5's): duration · first blood/tower · objectives · gold@14.
+    // Hover the chip for the PER-LANE gold@14 breakdown.
     const m9 = g.macro
-    const mChip = mainTab === 'ranked5' && m9 ? `<span class="rg-macro" title="game length · FB=first blood, FT=first tower (ours) · dragons us-them · towers us-them · barons · team gold diff @14min">⏱${m9.dur}m${m9.fb ? ' · FB' : ''}${m9.ft ? ' · FT' : ''} · 🐉${m9.drag[0]}-${m9.drag[1]} · 🏰${m9.tower[0]}-${m9.tower[1]}${(m9.baron[0] + m9.baron[1]) ? ' · 👹' + m9.baron[0] + '-' + m9.baron[1] : ''}${m9.gd14 != null ? ' · @14 ' + (m9.gd14 >= 0 ? '+' : '') + (m9.gd14 / 1000).toFixed(1) + 'k' : ''}</span>` : ''
+    const laneTip = m9 && m9.laneGd14 ? ' · lanes @14: ' + Object.entries(m9.laneGd14).map(([r, v]) => `${ROLE_LABELS[r] || r} ${v >= 0 ? '+' : ''}${(v / 1000).toFixed(1)}k`).join(', ') : ''
+    const mChip = mainTab === 'ranked5' && m9 ? `<span class="rg-macro" title="game length · FB=first blood, FT=first tower (ours) · dragons us-them · towers us-them · barons · team gold diff @14min${esc(laneTip)}">⏱${m9.dur}m${m9.fb ? ' · FB' : ''}${m9.ft ? ' · FT' : ''} · 🐉${m9.drag[0]}-${m9.drag[1]} · 🏰${m9.tower[0]}-${m9.tower[1]}${(m9.baron[0] + m9.baron[1]) ? ' · 👹' + m9.baron[0] + '-' + m9.baron[1] : ''}${m9.gd14 != null ? ' · @14 ' + (m9.gd14 >= 0 ? '+' : '') + (m9.gd14 / 1000).toFixed(1) + 'k' : ''}</span>` : ''
     const champs = shown.filter(p => g.picks[p.name]).map(p => {
       const c = CHAMPS[g.picks[p.name]]
       return c ? `<img class="rg-champ" src="${c.img}" title="${(p.display || p.name)}: ${c.name}" alt="${c.name}"/>` : ''

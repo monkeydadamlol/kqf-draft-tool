@@ -422,9 +422,11 @@ async function main() {
           .sort((a, b) => (POSORD[a.teamPosition] ?? 9) - (POSORD[b.teamPosition] ?? 9));
         if (foes.length === 5) { eSide.names = foes.map(p => (p.riotIdGameName || '') + (p.riotIdTagline ? '#' + p.riotIdTagline : '')); dirty = true; }
       }
-      // (b) per-game macro — re-derive while gd14/patch are still missing (timelines need a live
-      // key, so a cache-only/keyless pass fills everything else and gd14 lands on the next fresh key).
-      if (!d.macro || d.macro.gd14 == null || !d.macro.patch) {
+      // (b) per-game macro — re-derive while ANY macro piece is still missing (gd14/laneGd14/
+      // patch got filled by DIFFERENT passes historically, and a guard that only checked two of
+      // them left laneGd14 permanently null — Cowork caught it). Timelines are disk-cached, so
+      // re-deriving is nearly free.
+      if (!d.macro || d.macro.gd14 == null || !d.macro.patch || !d.macro.laneGd14) {
         const ts = md.info.teams || [];
         const ours = ts.find(t => t.teamId === ourTeamId), them = ts.find(t => t.teamId !== ourTeamId);
         const ob = k => [((ours || {}).objectives || {})[k]?.kills ?? 0, ((them || {}).objectives || {})[k]?.kills ?? 0];
