@@ -193,7 +193,10 @@ const DRAFTS_FILE = path.join(ROOT, 'live-drafts.json');
 // We ONLY track two modes: Flex (queueId 440) and Ranked 5's / scrims (queueId 710, shown as
 // "Featured" on op.gg — tournament draft). Every other queue is null and NOT captured/synced.
 // NOTE: queueId 2400 is "ARAM: Mayhem" (an event mode), NOT Ranked 5's — do not track it.
-const QUEUE_MODE = { 440: 'flex', 710: 'ranked5' };
+// 700 = Clash: per Adam it RECORDS in the ranked5 bucket (same team, tournament draft) and the
+// tool labels it "Clash" in the history via queueId. Clash lobbies expose enemy names → live
+// scouting works during its champ select.
+const QUEUE_MODE = { 440: 'flex', 710: 'ranked5', 700: 'ranked5' };
 function resolveMode(queueId) { return QUEUE_MODE[queueId] || null; }
 // Which tab/bucket a game belongs to: Ranked 5's (710) and FULL-roster Flex keep their modes;
 // EVERYTHING else on this client (solo/duo, partial-stack flex, normals, ARAM, events, customs)
@@ -392,10 +395,10 @@ async function reconcileMatchHistory(a) {
       if (!pg) continue;
       // Riot strips q710 match history to only our own player (no teammates/bans) → parseGame
       // can never see a full roster there, so for RECONCILE we trust the queue and keep q710 as
-      // ranked5. The LIVE capture (which sees the whole lobby) is the authority for partial-stack
-      // scrims and buckets those 'adam' itself — existing entries are never re-moded here.
-      // Anything else that isn't full-roster Flex buckets as 'adam' (MonkeyDAdam tab).
-      const rMode = resolveMode(pg.queueId) === 'ranked5' ? 'ranked5' : bucketMode(pg.queueId, pg.fullRoster);
+      // ranked5. Clash (700) history is NOT stripped, so it uses the real full-roster check like
+      // everything else. The LIVE capture (which sees the whole lobby) is the authority for
+      // partial-stack scrims and buckets those 'adam' itself — existing entries never re-mode.
+      const rMode = pg.queueId === 710 ? 'ranked5' : bucketMode(pg.queueId, pg.fullRoster);
       // Adam-bucket = fresh start: never backfill his old games from match history.
       if (rMode === 'adam' && (!pg.date || pg.date < ADAM_SINCE)) { watch.savedIds.add(gid); continue; }
       const isR5 = rMode === 'ranked5';

@@ -71,7 +71,15 @@ async function getMatch(id) {
   if (md && md.info) { try { fs.writeFileSync(f, JSON.stringify(md)); } catch {} }
   return (_matchCache[id] = md);
 }
-function modeFor(q) { return q === FLEX_QUEUE ? 'flex' : q === RANKED5_QUEUE ? 'ranked5' : 'other'; }
+// Clash (700) records in the ranked5 bucket per Adam — but only games from Clash night
+// 2026-07-18 onward (the 3 pre-tracking Clash games stay in 'other'; no retroactive backfill).
+const CLASH_SINCE_MS = Date.parse('2026-07-18T00:00:00Z');
+function modeFor(q, endTs) {
+  if (q === FLEX_QUEUE) return 'flex';
+  if (q === RANKED5_QUEUE) return 'ranked5';
+  if (q === 700 && (endTs || 0) >= CLASH_SINCE_MS) return 'ranked5';
+  return 'other';
+}
 
 async function main() {
   let puuidToKey = {}, fails = [];
@@ -154,7 +162,7 @@ async function main() {
     const team = Object.values(byTeam).find(arr => arr.length >= FULL_ROSTER);   // FULL roster on one team
     if (!team) continue;
     queueTally[md.info.queueId] = (queueTally[md.info.queueId] || 0) + 1;
-    const mode = modeFor(md.info.queueId);
+    const mode = modeFor(md.info.queueId, md.info.gameEndTimestamp || md.info.gameCreation || 0);
     // Only TEAM modes claim a game away from the adam bucket. A full-roster ARAM Mayhem /
     // Normal / Clash is still "not full flex or ranked5" by Adam's rule, so it counts on the
     // MonkeyDAdam tab (the live capture already buckets those entries mode:'adam').

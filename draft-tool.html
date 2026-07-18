@@ -1568,7 +1568,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.audit'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.clash'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2585,7 +2585,10 @@ function renderTracker(el) {
   // other tabs keep the last-10 view.
   const histCap = mainTab === 'ranked5' ? games.length : 10
   const gamesHtml = games.slice(0, histCap).map(g => {
-    const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>` : ''
+    // Adam tab: every row says its game type + account. Ranked 5's tab: label games that came
+    // from a DIFFERENT queue than the scrim queue (e.g. Clash records here per Adam, tagged).
+    const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>`
+      : (mainTab === 'ranked5' && g.q && g.q !== 710) ? `<span class="rg-qtype">${queueLabel(g.q)}</span>` : ''
     // Coach-mode macro chips (Ranked 5's): duration · first blood/tower · objectives · gold@14.
     // Hover the chip for the PER-LANE gold@14 breakdown.
     const m9 = g.macro
