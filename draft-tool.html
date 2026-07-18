@@ -1289,14 +1289,22 @@ function ensureTierStats() {
   fetch('/api/tier-stats', { cache: 'no-store' }).then(r => r.json())
     .then(d => { if (d && d.champs && Object.keys(d.champs).length) _tierStats = d }).catch(() => {})
 }
-function tierWrOf(champId) {
+// ROLE-KEYED lookup (Cowork contract 7/18): exact seat → full blend weight; champ present but
+// only under a DIFFERENT role (dual-role champs before the role-keyed re-push, or scoring an
+// off-seat flex) → half weight. Store shape: champs[name][role] = { wr, pr }.
+function tierWrOf(champId, role) {
   if (!_tierStats) return null
   const e = _tierStats.champs[CHAMPS[champId]?.name]
-  return e ? e.wr : null
+  if (!e || typeof e !== 'object') return null
+  if (e.wr != null) return { wr: e.wr, exact: true }            // pre-role-key flat entry
+  const hit = (role && e[role]) || e.any
+  if (hit) return { wr: hit.wr, exact: true }
+  const first = Object.values(e)[0]
+  return first && first.wr != null ? { wr: first.wr, exact: false } : null
 }
 function metaForRole(champId, role) {
-  const tw = tierWrOf(champId)
-  const tierBlend = s => tw == null ? s : s * 0.75 + Math.max(0, Math.min(1, (tw - 47) / 7)) * 0.25
+  const tw = tierWrOf(champId, role)
+  const tierBlend = s => { if (tw == null) return s; const w = tw.exact ? 0.25 : 0.125; return s * (1 - w) + Math.max(0, Math.min(1, (tw.wr - 47) / 7)) * w }
   const st = champStats(champId)
   if (st) {
     let d = role && st[role] ? st[role] : null
@@ -1307,12 +1315,12 @@ function metaForRole(champId, role) {
       let s = wrScore * conf + 0.5 * (1 - conf)                // low sample → toward neutral
       const rankScore = Math.max(0, Math.min(1, 1 - (d.rank - 1) / 35))  // rank 1→1, 36+→0
       s = s * 0.55 + rankScore * 0.45
-      return { wr: d.wr, pr: d.pr, score: tierBlend(s), rank: d.rank, tier: d.tier, tierWr: tw }
+      return { wr: d.wr, pr: d.pr, score: tierBlend(s), rank: d.rank, tier: d.tier, tierWr: tw && tw.wr }
     }
   }
   const td = TIER_DATA[champId] || {}
   const tier = td.tier || 3
-  return { wr: null, pr: null, score: tierBlend(TIER_SCORES[tier - 1] ?? 0.4), tierWr: tw }
+  return { wr: null, pr: null, score: tierBlend(TIER_SCORES[tier - 1] ?? 0.4), tierWr: tw && tw.wr }
 }
 // Roles ordered by how much the champ actually plays them (most-played first).
 function roleListOrdered(champId) {
@@ -1587,7 +1595,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.scroll'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.tierrole'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`

@@ -607,28 +607,45 @@ http.createServer(async (req, res) => {
     return;
   }
   // PER-TIER WINRATES (Cowork-supplied from op.gg tier pages, which are JS-rendered so the
-  // refresh script can't scrape them). Stored in tier-stats.json (gitignored). Shape:
-  //   { "tier": "emerald", "updated": ISO, "champs": { "<Champ Name>": { "wr": 51.2,
-  //     "games": 12345, "role": "mid" } } }
-  // POST merges champs (send {tier, champs}); champ names must match ddragon display names.
+  // refresh script can't scrape them). Stored in tier-stats.json (gitignored), ROLE-KEYED
+  // (Cowork contract 7/18 — dual-role champs like Shen hold per-seat WRs). Shape:
+  //   { "tier": "emerald", "updated": ISO,
+  //     "champs": { "<Champ Name>": { "<role>": { "wr": 51.2, "pr": 2.3 } } } }
+  // pr = pick-rate% (op.gg has no games column; pr is the volume proxy). Legacy flat entries
+  // ({wr, role}) — including the already-stored first push — auto-normalize to one role key.
   const TIER_FILE = path.join(ROOT, 'tier-stats.json');
+  const TIER_ROLE = r => ({ bot: 'adc', bottom: 'adc', sup: 'support', supp: 'support', jng: 'jungle', jg: 'jungle' })[r] || r;
+  const normTier = t => {
+    const out = { tier: t.tier || null, updated: t.updated || null, champs: {} };
+    for (const k in (t.champs || {})) {
+      const e = t.champs[k] || {};
+      if (isFinite(Number(e.wr))) {   // legacy flat single-role entry
+        out.champs[k] = { [TIER_ROLE(String(e.role || 'any').toLowerCase())]: { wr: Number(e.wr), pr: e.pr == null ? null : isFinite(Number(e.pr)) ? Number(e.pr) : null } };
+      } else {
+        const roles = {};
+        for (const r in e) { const v = e[r] || {}; const wr = Number(v.wr); if (isFinite(wr)) roles[TIER_ROLE(String(r).toLowerCase())] = { wr, pr: v.pr == null ? null : isFinite(Number(v.pr)) ? Number(v.pr) : null }; }
+        if (Object.keys(roles).length) out.champs[k] = roles;
+      }
+    }
+    return out;
+  };
   if (url === '/api/tier-stats' && req.method === 'GET') {
     let t = { tier: null, champs: {} }; try { t = JSON.parse(fs.readFileSync(TIER_FILE, 'utf8')); } catch {}
-    return J(res, 200, t);
+    return J(res, 200, normTier(t));
   }
   if (url === '/api/tier-stats' && req.method === 'POST') {
-    let body = ''; req.on('data', c => { body += c; if (body.length > 500000) req.destroy(); });
+    let body = ''; req.on('data', c => { body += c; if (body.length > 1000000) req.destroy(); });
     req.on('end', () => {
       try {
         const p = JSON.parse(body);
         let t = { tier: null, champs: {} }; try { t = JSON.parse(fs.readFileSync(TIER_FILE, 'utf8')); } catch {}
+        t = normTier(t);
         if (p.tier) t.tier = String(p.tier).toLowerCase().slice(0, 20);
-        t.champs = t.champs || {};
-        if (p.champs && typeof p.champs === 'object') for (const k in p.champs) {
-          const e = p.champs[k] || {};
-          const wr = Number(e.wr), games = Number(e.games);
-          if (!isFinite(wr) || wr < 30 || wr > 70) continue;   // sanity: op.gg tier WRs live in this band
-          t.champs[k] = { wr, games: isFinite(games) ? games : null, role: e.role ? String(e.role).slice(0, 10) : null };
+        const inc = normTier({ champs: p.champs });
+        for (const k in inc.champs) {
+          const clean = {};
+          for (const r in inc.champs[k]) { const v = inc.champs[k][r]; if (v.wr >= 30 && v.wr <= 70) clean[r] = v; }   // sanity band
+          if (Object.keys(clean).length) t.champs[k] = Object.assign(t.champs[k] || {}, clean);   // merge per role
         }
         t.updated = new Date().toISOString();
         fs.writeFileSync(TIER_FILE, JSON.stringify(t, null, 2));
