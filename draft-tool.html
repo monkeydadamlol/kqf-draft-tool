@@ -1289,22 +1289,22 @@ function ensureTierStats() {
   fetch('/api/tier-stats', { cache: 'no-store' }).then(r => r.json())
     .then(d => { if (d && d.champs && Object.keys(d.champs).length) _tierStats = d }).catch(() => {})
 }
-// ROLE-KEYED lookup (Cowork contract 7/18): exact seat → full blend weight; champ present but
-// only under a DIFFERENT role (dual-role champs before the role-keyed re-push, or scoring an
-// off-seat flex) → half weight. Store shape: champs[name][role] = { wr, pr }.
+// ROLE-KEYED lookup (Cowork contract 7/18, re-push landed → interim damp dropped): exact seat
+// only — with the full per-role dataset in, borrowing another role's WR would be actively
+// wrong (Shen support ≠ Shen top). No data for the seat = no tier blend. pr (pick-rate%) is
+// the confidence weight: sub-1% seats are noisy, shrink their blend toward nothing.
 function tierWrOf(champId, role) {
   if (!_tierStats) return null
   const e = _tierStats.champs[CHAMPS[champId]?.name]
   if (!e || typeof e !== 'object') return null
-  if (e.wr != null) return { wr: e.wr, exact: true }            // pre-role-key flat entry
+  if (e.wr != null) return { wr: e.wr, conf: 1 }                // pre-role-key flat entry
   const hit = (role && e[role]) || e.any
-  if (hit) return { wr: hit.wr, exact: true }
-  const first = Object.values(e)[0]
-  return first && first.wr != null ? { wr: first.wr, exact: false } : null
+  if (!hit || hit.wr == null) return null
+  return { wr: hit.wr, conf: hit.pr == null ? 1 : Math.max(0.25, Math.min(1, hit.pr)) }
 }
 function metaForRole(champId, role) {
   const tw = tierWrOf(champId, role)
-  const tierBlend = s => { if (tw == null) return s; const w = tw.exact ? 0.25 : 0.125; return s * (1 - w) + Math.max(0, Math.min(1, (tw.wr - 47) / 7)) * w }
+  const tierBlend = s => { if (tw == null) return s; const w = 0.25 * tw.conf; return s * (1 - w) + Math.max(0, Math.min(1, (tw.wr - 47) / 7)) * w }
   const st = champStats(champId)
   if (st) {
     let d = role && st[role] ? st[role] : null
@@ -1595,7 +1595,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.tierrole'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.tierconf'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
