@@ -138,6 +138,7 @@ async function main() {
   // Per-position player stats from REAL match participant data → roster-stats.json (Stats tab).
   const POS2ROLE = { TOP: 'top', JUNGLE: 'jungle', MIDDLE: 'mid', BOTTOM: 'adc', UTILITY: 'support' };
   const statsAgg = {};   // mode -> nameKey -> role -> accumulator
+  const adamChampPerf = {};   // acct -> championId -> [per-game KDA] — B4 boom-bust variance
   const acc = (mode, k, role) => {
     const mm = statsAgg[mode] = statsAgg[mode] || {};
     const pp = mm[k] = mm[k] || {};
@@ -271,6 +272,8 @@ async function main() {
         if (!me) continue;
         n++;
         adamSeen.set(String(id).replace(/^[A-Za-z]+\d+_/, ''), { win: !!me.win, champId: me.championId, champKey: me.championName || '', acctName: me.riotIdGameName || acct, queueId: md.info.queueId, date: end });
+        // B4 consistency metric: per-game KDA samples per champ (variance → boom-bust flag).
+        ((adamChampPerf[acct] = adamChampPerf[acct] || {})[me.championId] = adamChampPerf[acct][me.championId] || []).push((me.kills + me.assists) / Math.max(1, me.deaths));
         bA.record.games++; if (me.win) bA.record.wins++;
         const pool = bA.pools[acct] = bA.pools[acct] || {};
         const c = pool[me.championId] = pool[me.championId] || { championId: me.championId, games: 0, wins: 0 };
@@ -493,6 +496,18 @@ async function main() {
         }
         if (Object.keys(byRole).length) { existing[mode][k] = byRole; wrote++; }   // replace flat with per-position
       }
+    }
+    // B4 boom-bust (spec): champs whose per-game KDA swings wildly in Adam's own data — the
+    // tool tags them 🎢 and (Diamond+ bracket) scores them down. Stored as champion IDs.
+    for (const acct in adamChampPerf) {
+      const bb = [];
+      for (const cid in adamChampPerf[acct]) {
+        const xs = adamChampPerf[acct][cid]; if (xs.length < 3) continue;
+        const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+        const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) * (b - mean), 0) / xs.length);
+        if (mean > 0 && sd / mean >= 0.9) bb.push(+cid);
+      }
+      if (bb.length) { existing.adam = existing.adam || {}; existing.adam[acct] = existing.adam[acct] || {}; existing.adam[acct]._boombust = bb; wrote++; }
     }
     if (wrote) { existing.updated = new Date().toISOString(); existing.source = 'riot-match-v5';
       fs.writeFileSync(STATS_OUT, JSON.stringify(existing, null, 2));

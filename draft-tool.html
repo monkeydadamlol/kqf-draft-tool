@@ -1414,6 +1414,11 @@ let poolView = 'opgg'       // roster card pool source: 'opgg' (soloq) | 'draftt
 // Solo Queue mode: personal pick helper for one roster member
 const SOLO_PLAYER = 'monkeydadam'
 let soloRole = 'adc'        // the role that player is on this game
+// B3 (spec): Adam's lobby rank bracket parameterizes solo-suggestion criteria (low ranks →
+// scaling/ease; Emerald+ → lane prio; Diamond+ → consistency over boom-bust). Config value —
+// change with localStorage.setItem('kqf_bracket','diamond'); default emerald.
+const ADAM_BRACKET = (localStorage.getItem('kqf_bracket') || 'emerald').toLowerCase()
+const BRACKET_TIER = ({ iron: 0, bronze: 0, silver: 1, gold: 1, platinum: 2, emerald: 2, diamond: 3, master: 3, grandmaster: 4, challenger: 4 })[ADAM_BRACKET] ?? 2
 let _liveQueueId = null     // queueId of the live champ select (set by applyLiveDraft)
 let _liveNoDraft = false    // live queue has no strategic draft (ARAM/Arena/URF): no bans shown, slots fit the real team
 let _liveTeamSize = 0       // our team's actual size in that live lobby (Arena isn't 5)
@@ -1556,7 +1561,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-11.videospec'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-17.specfull'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2642,11 +2647,34 @@ function renderTracker(el) {
     const theirs = [...new Set(Object.values(M).flatMap(r => Object.keys(r)))]
     if (theirs.length) amHtml = `<div class="track-cp"><b>Comp style record</b> <span class="ec-sub">our comp ↓ vs theirs →</span><table class="am-t"><tr><th></th>${theirs.map(t => `<th>${t}</th>`).join('')}</tr>${Object.entries(M).map(([oa, r]) => `<tr><th>${oa}</th>${theirs.map(t => { const c = r[t]; return `<td class="${c ? (c.w >= c.l ? 'good' : 'bad') : ''}">${c ? c.w + '-' + c.l : '·'}</td>` }).join('')}</tr>`).join('')}</table></div>`
   }
+  // A5 POOL HYGIENE (spec): per-player overlap (two champs doing the same job) and whether the
+  // pool answers BOTH high-threat comps (safe/self-sufficient) and low-threat comps (stat-stick).
+  let phHtml = ''
+  if (mainTab === 'flex' || mainTab === 'ranked5') {
+    const phLines = []
+    for (const pl of roster) {
+      if (!pl.active || pl.adamOnly || pl.role === 'sub') continue
+      const pool = (pl.pool || []).slice(0, 6)
+      if (pool.length < 2) continue
+      const bySub = {}
+      for (const e2 of pool) { const s2 = subclassOf(e2.championId); if (s2) (bySub[s2] = bySub[s2] || []).push(CHAMPS[e2.championId]?.name) }
+      const overlaps = Object.values(bySub).filter(a => a.filter(Boolean).length >= 2).map(a => a.filter(Boolean).join(' + '))
+      const hasHigh = pool.some(e2 => answersHighThreat(e2.championId, pl.role))
+      const hasLow = pool.some(e2 => answersLowThreat(e2.championId))
+      const bits = []
+      if (overlaps.length) bits.push(`overlap: ${overlaps.join(' · ')} — same job, one slot wasted`)
+      if (!hasHigh) bits.push(`no safe answer for HIGH-threat comps`)
+      if (!hasLow) bits.push(`no stat-stick for LOW-threat comps`)
+      if (bits.length) phLines.push(`<div class="wc-item"><b>${(pl.display || pl.name).split(' ')[0]}</b> (${ROLE_LABELS[pl.role] || pl.role}): ${bits.join(' · ')}</div>`)
+    }
+    if (phLines.length) phHtml = `<div class="track-cp"><b>🧼 Pool hygiene</b> <span class="ec-sub">from each player's top champs — overlaps &amp; threat-coverage gaps</span>${phLines.join('')}</div>`
+  }
   el.innerHTML = `<div class="tracker">
     ${header}
     ${vcHtml}
     ${cpHtml}
     ${amHtml}
+    ${phHtml}
     <div class="track-cards">${cards}</div>
     ${games.length ? `<div class="rg-list-lbl">Match history · ${mainTab === 'ranked5' ? 'all ' + games.length + ' games' : 'last ' + Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
     ${all.games ? '' : `<div class="empty-msg">No full-roster ${modeLbl} games yet. Play a full 5-stack with the companion running — it auto-captures live.</div>`}
@@ -2961,7 +2989,7 @@ function renderAdamStats(el, m) {
     r.games++; if (g.win) r.wins++
   }
   const keys = new Set(Object.keys(rec))
-  for (const acct of ADAM_KEYS) for (const l in (remoteAll[acct] || {})) keys.add(acct + '|' + l)
+  for (const acct of ADAM_KEYS) for (const l in (remoteAll[acct] || {})) { if (l.startsWith('_')) continue; keys.add(acct + '|' + l) }   // _boombust etc. are metadata, not modes
   const acctOrder = k => { const i = ADAM_KEYS.indexOf(k); return i < 0 ? 9 : i }
   const sorted = [...keys].sort((a, b) => {
     const [aa, al] = a.split('|'), [ba, bl] = b.split('|')
@@ -4341,6 +4369,7 @@ function getSuggestions() {
   // EXODIA detection (coach-video spec): the narrower their comp (one all-in plan), the more a
   // targeted counter pays — scale the archetype-counter boost when they're all-in.
   const enemyNarrow = compNarrowness(enemyProfile)
+  const ourProfileEx = teamProfile(mySide)   // for Exodia-vs-us ban candidates (spec A2)
   // ITEM VALUE: a one-sided enemy damage profile is countered by a tank stacking the resist.
   const enemySkew = dmgSkew(enemyProfile)
   // Lean toward comp STYLES our roster actually wins on (once we have a few games).
@@ -4558,6 +4587,10 @@ function getSuggestions() {
         if (dmgNeed) reason = `Your comp has no ${dmgNeed} damage — this adds it (so the enemy can't just stack one resist). ` + (reason || '')
         if (botNote) reason = `${botNote.charAt(0).toUpperCase() + botNote.slice(1)}. ` + (reason || '')
         if (flexVal >= 0.03) reason = (reason ? reason + ' ' : '') + `Flexes ${[...champRoles(c.id)].length || 2} roles — hides your intent${mySide === 'red' ? ' (extra value on red)' : ''}.`
+        // A5 (spec): say WHICH enemy threat profile this pick answers.
+        const tpE = threatProfileOf(enemyProfile)
+        if (tpE === 'high' && answersHighThreat(c.id, role)) reason = (reason ? reason + ' ' : '') + 'Answers their HIGH-threat comp — safe and self-sufficient into the dive.'
+        else if (tpE === 'low' && answersLowThreat(c.id)) reason = (reason ? reason + ' ' : '') + 'Their comp is LOW threat — take the stat-stick and out-scale them.'
         // FORM NOTE (Cowork's solo-queue scouting): recent-form intel on this player+champ.
         const fn = _coachNotes && _coachNotes.form && rolePlayer && _coachNotes.form[(rolePlayer.name + '|' + c.name).toLowerCase()]
         if (fn && fn.note) reason = `📈 ${fn.note} ` + (reason || '')
@@ -4661,7 +4694,11 @@ function getSuggestions() {
         }
       }
     }
-    let banScore = threatToUs * protectW + breakBonus + openBonus + denyCounter
+    // EXODIA BAN (spec A2): a champ that would single-handedly ruin OUR comp (armor-stacker
+    // into our AD, assassin into our squishies, splitter into our no-engage…) is a prime ban.
+    const exoHits = canBePicked ? exodiaClusters([c.id], ourProfileEx) : []
+    const exoBoost = exoHits.length ? 0.14 : 0
+    let banScore = threatToUs * protectW + breakBonus + openBonus + denyCounter + exoBoost
                  + enemyWants * 0.20 + punishesComfort + scoutBoost * 0.6 + antiComp * 1.8 + struggle + sylasProtect + splitPush
                  + mBest.score * 0.07 + proBan * 0.13 + prScore * 0.04   // WR is a light baseline; counters lead
     // ROLE-AWARE BAN FILTER: if the enemy already filled every role this champ plays,
@@ -4682,6 +4719,7 @@ function getSuggestions() {
     if (antiComp >= 0.05 && !scoutNote && !sylasProtect) banReason = `Counters your ${ourArchForBan} comp — worth denying. ` + (banReason || '')
     if (struggle > 0) banReason = `Your roster is ${sr.w}-${sr.l} against it — a recurring problem. ` + (banReason || '')
     if (denyNote) { banReason = denyNote + ' ' + (banReason || ''); if (denyCounter >= 0.1) banSub = 'protects your next pick' }
+    if (exoHits.length) { banReason = `🃏 Exodia risk: ${exoHits[0].label}. ` + (banReason || ''); if (!scoutNote) banSub = 'would Exodia your comp' }
     if (scoutNote) banReason = banReason ? scoutNote + ' ' + banReason : scoutNote
     // ENEMY BAN PREDICTION — flip to what THEY would ban to deny US (our comfort/strengths).
     if (enemyBanTurn) {
@@ -4747,6 +4785,13 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   const picks = []
   // The enemy laner we'll face (enemy champ that plays our role) — for matchup history.
   const laner = enemyPicks.find(id => { const cr = champRoles(id); return cr.size ? cr.has(soloRole) : (primaryRole(id) === soloRole) })
+  // B2 (spec): classify the visible enemy comp's THREAT PROFILE — the one pool rule that
+  // matters solo: safe/self-sufficient vs high threat, stat-stick vs low threat.
+  const eprof = enemyPicks.length >= 3 ? profileOfIds(enemyPicks) : null
+  const etp = threatProfileOf(eprof)
+  // B4 (spec): boom-bust champs from per-game variance in Adam's own data (Riot pull).
+  const boomIds = new Set()
+  if (_coworkStats && _coworkStats.adam) for (const a in _coworkStats.adam) for (const bid of ((_coworkStats.adam[a] || {})._boombust || [])) boomIds.add(+bid)
 
   for (const e of pool) {
     const c = CHAMPS[e.championId]
@@ -4776,8 +4821,17 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
     // SOLO LOGIC (coach-video spec, MonkeyDAdam tab): allies are randoms — their synergy and
     // comp fit are NOISE. Score = your mastery + the enemy threat profile + champ strength only.
     const soloPure = mainTab === 'adam'
+    // B3: bracket-parameterized criteria (config: kqf_bracket, default emerald).
+    let bracketAdj = 0
+    if (soloPure) {
+      if (BRACKET_TIER <= 1 && SCALING.has(c.id)) bracketAdj += 0.04                              // low ranks: games go long — scale
+      if (BRACKET_TIER >= 2 && laneOutlook(c.id, soloRole).curve === 'lane-bully') bracketAdj += 0.03   // Emerald+: lane prio pays
+      if (BRACKET_TIER >= 3 && boomIds.has(c.id)) bracketAdj -= 0.05                              // Diamond+: consistency beats boom-bust
+      if (etp === 'high' && answersHighThreat(c.id, soloRole)) bracketAdj += 0.05                 // B2: match the threat profile
+      else if (etp === 'low' && answersLowThreat(c.id)) bracketAdj += 0.05
+    }
     let score = soloPure
-      ? fam * 0.45 + counter * 0.30 + m.score * 0.18 + muBoost - cByPen
+      ? fam * 0.45 + counter * 0.30 + m.score * 0.18 + muBoost + bracketAdj - cByPen
       : fam * 0.40 + counter * 0.24 + m.score * 0.14 + comp * 0.12 + syn * 0.10 + muBoost - cByPen
     const sc100 = Math.max(0, Math.round(score * 100))
     let reason = generatePickReason(c, me, e, allyPicks, enemyPicks)
@@ -4790,6 +4844,10 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
       const bs2 = blindSafety(c.id, soloRole)
       if (!laner && bs2.hardCounters >= 3) safety = { t: '⚠ counterpick-only', c: '#E87A65' }
       else if (m.score < 0.35 && (m.pr || 0) > 8) safety = { t: '🃏 trap card', c: '#E8B465' }
+      else if (boomIds.has(c.id)) safety = { t: '🎢 boom-bust', c: '#E8B465' }   // B4: your own variance says coin-flip
+      // B2: the reason says which threat profile this answers.
+      if (etp === 'high' && answersHighThreat(c.id, soloRole)) reason = (reason ? reason + ' ' : '') + 'Their comp is HIGH threat — this stays safe and self-sufficient into the dive.'
+      else if (etp === 'low' && answersLowThreat(c.id)) reason = (reason ? reason + ' ' : '') + 'Their comp is LOW threat — stat-stick it and out-scale.'
     }
     picks.push({ id: c.id, score: sc100, reason, sub, inRole, safety })
   }
@@ -5030,15 +5088,22 @@ function renderSuggestions() {
       if (open.length >= 2) {
         const ORDER = ['adc', 'jungle', 'mid', 'support', 'top']
         const seq = ORDER.filter(r => open.includes(r))
-        const otps = []
+        const holds = [], hovers = []
         for (const r of open) {
           const rp = roster.find(pp => pp.active && !pp.adamOnly && pp.role === r)
           if (!rp || !(rp.pool || []).length) continue
           const p0 = rp.pool[0], p1 = rp.pool[1]
-          if ((p0.games || 0) >= 8 && (!p1 || (p1.games || 0) <= (p0.games || 0) * 0.3)) otps.push(`${(rp.display || rp.name).split(' ')[0]}'s ${CHAMPS[p0.championId]?.name || 'main'}`)
+          if ((p0.games || 0) >= 8 && (!p1 || (p1.games || 0) <= (p0.games || 0) * 0.3)) {
+            const who = `${(rp.display || rp.name).split(' ')[0]}'s ${CHAMPS[p0.championId]?.name || 'main'}`
+            // KATARINA EXCEPTION (spec A1): a hard-counterable OTP must NOT be hidden late —
+            // teammates blind first and the OTP hovers, picking once the answer role commits.
+            if (blindSafety(p0.championId, r).hardCounters >= 3) hovers.push(who); else holds.push(who)
+          }
         }
-        const holdNote = mainTab === 'ranked5' && DS.step < 16 && otps.length ? ` · 🤫 hold ${otps.join(' & ')} until after 2nd bans` : ''
-        html += `<div class="sug-role-hdr">🧭 Pick order: ${seq.map(r => r.toUpperCase()).join(' → ')}${holdNote}</div>`
+        const notes = []
+        if (mainTab === 'ranked5' && DS.step < 16 && holds.length) notes.push(`🤫 hold ${holds.join(' & ')} until after 2nd bans`)
+        if (hovers.length) notes.push(`⚠ ${hovers.join(' & ')} is hard-counterable — teammates blind first, they hover it`)
+        html += `<div class="sug-role-hdr">🧭 Pick order: ${seq.map(r => r.toUpperCase()).join(' → ')}${notes.length ? ' · ' + notes.join(' · ') : ''}</div>`
       }
     }
   }
@@ -5254,6 +5319,40 @@ const ARCH_COUNTERS = {
 }
 // ITEM VALUE: a comp whose damage is mostly one type is countered cheaply by stacking the
 // matching resist (full-AD → armor/tanks 1v9; full-AP → MR). Returns the skew or null.
+// EXODIA CLUSTERS (spec A2, all 5): ONE champ that ruins a whole comp — champ-vs-comp
+// interactions, not lane counters. Runs BOTH directions and feeds phase-2 ban candidates.
+const ARMOR_STACKERS = new Set(['Malphite', 'Rammus'])
+function exodiaClusters(ids, def) {
+  if (!def || def.n < 3) return []
+  const seen = new Set(), out = []
+  // Immobile squishies: not a mobile subclass, not a tank — the free-dive targets.
+  const immobileSquishy = (def.champs || []).filter(c => !['diver', 'skirmisher', 'assassin', 'catcher'].includes(subclassOf(c.id)) && !(c.tags || []).includes('Tank')).length
+  const add = (id, label) => { if (!seen.has(id)) { seen.add(id); out.push({ id, label }) } }
+  for (const id of (ids || [])) {
+    const n = CHAMPS[id]?.name; if (!n) continue
+    const s = subclassOf(id)
+    if ((s === 'juggernaut' || s === 'vanguard') && (def.threats || 0) <= 1 && def.n >= 4) add(id, `${n} vs a low-damage comp — it can't be killed and just runs the team over`)
+    if (ARMOR_STACKERS.has(n) && def.adPct >= 78) add(id, `${n} vs a ${def.adPct}% AD comp — one armor stack shuts the whole team down`)
+    if ((s === 'assassin' || s === 'diver') && immobileSquishy >= 3) add(id, `${n} vs an immobile backline — free dives every fight`)
+    if (SPLIT_PUSHERS.has(n) && (def.engage || 0) === 0 && def.n >= 4) add(id, `${n} split-pushing vs a no-engage comp — can't be forced to group`)
+    if (s === 'assassin' && !def.hasTank && def.n >= 4) add(id, `${n} vs a full-squishy comp — nobody body-blocks the reset chain`)
+  }
+  return out
+}
+// Enemy THREAT PROFILE (spec A5/B2): high-threat (dive/assassin/catch — you need a safe,
+// self-sufficient answer) vs low-threat (nothing runs you down — pick the stat-stick and
+// out-scale). Suggestion reasons say which one a pick answers.
+function threatProfileOf(pr) {
+  if (!pr || pr.n < 3) return null
+  const sc = pr.sc || {}
+  return ((sc.diver || 0) + (sc.assassin || 0) + (sc.catcher || 0) >= 2 || (pr.engage || 0) >= 2) ? 'high' : 'low'
+}
+function answersHighThreat(id, role) {
+  return ['diver', 'skirmisher', 'assassin'].includes(subclassOf(id)) || (typeof MOBILE_ADC !== 'undefined' && MOBILE_ADC.has(CHAMPS[id]?.name)) || blindSafety(id, role).score >= 0.58
+}
+function answersLowThreat(id) {
+  return SCALING.has(id) || (typeof AS_SCALERS !== 'undefined' && AS_SCALERS.has(CHAMPS[id]?.name))
+}
 // EXODIA / narrowness detection (coach-video spec): a comp that's ALL-IN on one plan folds
 // when you remove its key piece — and the narrower it is, the more countering it pays.
 // Generalizes the old disengage/enchanter special cases. Returns {label, key, advice} or null.
@@ -5500,6 +5599,19 @@ function renderComp() {
     const usCls = mySide === 'blue' ? 'b' : 'r'
     const themCls = mySide === 'blue' ? 'r' : 'b'
     let html = ''
+    // B5 (spec): MonkeyDAdam tab pre-game tag — hard game / good game for HIS champ vs the
+    // enemy comp, with the why and the macro adjustment. Expected-hard prevents tilt.
+    if (mainTab === 'adam') {
+      const myChamp = DS[mySide].picks[ALL_ROLES.indexOf(soloRole)] || DS[mySide].picks.find(Boolean)
+      if (myChamp && e.n >= 3) {
+        const threats = (e.champs || []).filter(c => ['diver', 'assassin'].includes(subclassOf(c.id)) || ENGAGE.has(c.id)).map(c => c.name)
+        if (threats.length >= 2) {
+          html += `<div class="wc-block r"><div class="wc-lbl" style="color:#E87A65">🔥 Hard game for ${CHAMPS[myChamp]?.name || 'your pick'}</div><div class="wc-item">Their threat package (${threats.slice(0, 3).join(', ')}) can run you down — this is EXPECTED from draft, don't tilt. Play for their cooldowns, take safe CS, group only when your spike is online.</div></div>`
+        } else {
+          html += `<div class="wc-block b"><div class="wc-lbl" style="color:var(--green)">🌤 Good game for ${CHAMPS[myChamp]?.name || 'your pick'}</div><div class="wc-item">Low threat onto you — stat-check them: farm hard, hit your item spikes, out-scale and win the long game.</div></div>`
+        }
+      }
+    }
     if (p.n) {
       const arch = compArchetype(p), needs = compNeeds(p)
       // Our real record on this comp style (from saved + auto-captured games).
@@ -5590,6 +5702,11 @@ function renderComp() {
     // 🃏 EXODIA alert — their comp is all-in on one plan; name the piece that breaks it.
     const nrw = compNarrowness(e)
     if (nrw) html += `<div class="wc-block ${themCls}"><div class="wc-lbl" style="color:var(--gold-l)">🃏 Exodia alert</div><div class="wc-item">Their comp is ALL-IN on <b>${nrw.label}</b> — remove ${nrw.key} and it folds. ${nrw.advice}</div></div>`
+    // EXODIA CLUSTERS, both directions (spec A2): one champ that ruins the other comp.
+    const themEx = exodiaClusters(DS[otherSide()].picks.filter(Boolean), p)
+    if (themEx.length) html += `<div class="wc-block ${themCls}"><div class="wc-lbl" style="color:#E87A65">🃏 They Exodia us</div>${themEx.map(x => `<div class="wc-item">${x.label} — answer it with the remaining picks${mainTab === 'ranked5' ? ' (phase-2 ban family)' : ''}.</div>`).join('')}</div>`
+    const usEx = exodiaClusters(DS[mySide].picks.filter(Boolean), e)
+    if (usEx.length) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:var(--green)">🃏 We Exodia them</div>${usEx.map(x => `<div class="wc-item">Our ${x.label.replace(/ vs /, ' into their ')} — lean the game plan on it.</div>`).join('')}</div>`
     // ROSTER NOTE — we tend to struggle vs scaling split-pushers; flag if the enemy has one.
     const sp = enemySplitPushers(otherSide())
     if (sp.length) html += `<div class="wc-block ${themCls}"><div class="wc-lbl" style="color:var(--gray-l)">📝 Roster note</div><div class="wc-item">We tend to struggle vs scaling split-pushers — ${sp.map(id => CHAMPS[id].name).join(', ')} can 1v1 a sidelane & take towers late. Match the sidelane, group for objectives, or keep pick/wave-clear pressure.</div></div>`
