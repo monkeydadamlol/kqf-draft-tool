@@ -1568,7 +1568,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.concepts'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.audit'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -3941,7 +3941,10 @@ function ingestGames() {
       if (d.result !== 'win' && d.result !== 'loss') continue
       const g = captureToGame(d)
       const fp = fpOf(g.picks, d.date)
-      if (fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
+      // Fingerprint dedup exists to collapse a Cowork synthetic backfill with the live capture
+      // of the SAME game. The adam bucket has no backfills — and its 1-champ fingerprints
+      // false-positive when Adam plays the same champ twice in a day — so skip dedup there.
+      if (mode !== 'adam' && fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
       s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, lossCause: d.lossCause || null, verdict: d.verdict || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
