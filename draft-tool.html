@@ -1568,7 +1568,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.clashrec'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.bans2'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2464,8 +2464,10 @@ function captureToGame(d) {
       rl[key] = (d[our].roles && d[our].roles[i]) || ALL_ROLES[i] || null
     }
   }
+  const their = our === 'blue' ? 'red' : 'blue'
   const ourBans = ((d[our] && d[our].bans) || []).map(n => NAME_ID[n]).filter(Boolean)
-  return { id: d.gameId, win: d.result === 'win', date: d.date, picks: pk, roles: rl, bans: { our: ourBans } }
+  const theirBans = ((d[their] && d[their].bans) || []).map(n => NAME_ID[n]).filter(Boolean)
+  return { id: d.gameId, win: d.result === 'win', date: d.date, picks: pk, roles: rl, bans: { our: ourBans, their: theirBans } }
 }
 // Full-roster games for the CURRENT mode: Riot pull + live captures, deduped by gameId, newest
 // first — so captured games (e.g. Ranked 5's, before any Riot re-pull) show in the Tracker.
@@ -2473,7 +2475,7 @@ function modeGames() {
   const s = ingestGames()
   const m = s[modeKey()] || {}
   return Object.entries(m)
-    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, verdict: g.verdict, picks: g.picks || {}, bans: { our: g.bans || [] }, enemy: g.enemy || [] }))
+    .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, verdict: g.verdict, picks: g.picks || {}, bans: { our: g.bans || [], their: g.ebans || [] }, enemy: g.enemy || [] }))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
 }
 // Counterpick analysis (coach ask): from each captured Ranked 5's draft SEQUENCE, classify every
@@ -2605,9 +2607,11 @@ function renderTracker(el) {
     // Our bans, in draft order (match-v5 gives ban order via pickTurn; pick order isn't available).
     // MonkeyDAdam tab: bans aren't tracked — the rows show only result/type/account/champ.
     const ourBans = mainTab === 'adam' ? [] : (g.bans && g.bans.our) || []
-    const bansHtml = ourBans.length
-      ? `<span class="rg-bans"><span class="rg-bans-lbl">BANS</span>${ourBans.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="Ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
+    const theirBans = mainTab === 'adam' ? [] : (g.bans && g.bans.their) || []
+    const banGroup = (lbl, ids, who) => ids.length
+      ? `<span class="rg-bans"><span class="rg-bans-lbl">${lbl}</span>${ids.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="${who} ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
       : ''
+    const bansHtml = banGroup('BANS', ourBans, 'Our') + banGroup('THEIRS', theirBans, 'Their')
     const lcChip = !g.win && g.lossCause ? `<span class="rg-losscause" title="tagged loss cause">${esc(g.lossCause)}</span>` : ''
     return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}${lcChip}<span class="rg-champs">${champs}</span>${bansHtml}${mChip}</div>`
   }).join('')
@@ -2784,41 +2788,15 @@ function renderEnemyTab(el) {
     .filter(t => t.n >= 2 && t.l >= t.w)
     .sort((a, b) => (b.l - b.w) - (a.l - a.w) || b.n - a.n).slice(0, 10)
   const threatHtml = threats.length ? `<div class="pb-row"><div class="pb-lbl">☠ THREATS<br><span class="pb-tot">ban candidates</span></div><div class="pb-cells">${threats.map(t => { const id = NAME_ID[t.name], c = id && CHAMPS[id]; return c ? `<div class="ec-cell" title="${t.name}: we are ${t.w}-${t.l} facing it (${t.n} games)"><img src="${c.img}" alt=""/><div class="ec-rec bad">${t.w}-${t.l}</div></div>` : '' }).join('')}</div></div>` : ''
-  // KNOWN OPPONENTS (coach ask): recurring enemy TEAMS (post-game names), with their pick/ban
-  // history vs us — consult pre-draft when you know who you're facing.
-  const teams = {}
-  for (const d of historyLoad()) {
-    if ((d.mode || 'flex') !== modeKey()) continue
-    if (d.result !== 'win' && d.result !== 'loss') continue
-    const es = (d.ourSide || 'blue') === 'blue' ? 'red' : 'blue'
-    const names = ((d[es] || {}).names || []).filter(Boolean)
-    if (names.length < 3) continue
-    const sig = names.slice().sort().join('|')
-    const t = teams[sig] = teams[sig] || { names, games: 0, ourW: 0, picks: {}, bans: {} }
-    t.games++; if (d.result === 'win') t.ourW++
-    for (const c of ((d[es] || {}).picks || []).filter(Boolean)) t.picks[c] = (t.picks[c] || 0) + 1
-    for (const c of ((d[es] || {}).bans || []).filter(Boolean)) t.bans[c] = (t.bans[c] || 0) + 1
-  }
-  const champCells = (obj, max) => Object.entries(obj).sort((x, y) => y[1] - x[1]).slice(0, max)
-    .map(([n, c]) => { const id = NAME_ID[n], ch = id && CHAMPS[id]; return ch ? `<div class="pb-cell" title="${esc(n)} · ${c}x vs us"><img src="${ch.img}" alt=""/><div class="pb-n">${c}</div></div>` : '' }).join('')
-  ensureCoachNotes(() => { if (poolView === 'enemy') renderEnemyTab(el) })
-  const koHtml = Object.values(teams).sort((a, b) => b.games - a.games).map(t => {
-    const wr = Math.round(t.ourW / t.games * 100)
-    const habit = _coachNotes && _coachNotes.scout && _coachNotes.scout[t.names.slice().sort().join('|')]
-    return `<div class="ko-team">
-      <div class="ko-hdr">🕵 ${t.names.map(esc).join(' · ')} <span class="ec-sub">${t.games} game${t.games !== 1 ? 's' : ''} · we're <b class="${wr >= 50 ? 'good' : 'bad'}">${t.ourW}-${t.games - t.ourW}</b> vs them</span></div>
-      ${habit ? `<div class="wc-item" style="color:var(--gray-l);margin-bottom:4px">📋 ${esc(habit)}</div>` : ''}
-      <div class="pb-row"><div class="pb-lbl">Their picks</div><div class="pb-cells">${champCells(t.picks, 14) || '—'}</div></div>
-      ${Object.keys(t.bans).length ? `<div class="pb-row"><div class="pb-lbl">Their bans</div><div class="pb-cells">${champCells(t.bans, 10)}</div></div>` : ''}
-    </div>`
-  }).join('')
+  // (Known Opponents section removed per Adam 7/18 — we almost never face the same team twice,
+  // so the recurring-team scout cards were noise. Cowork scout notes still arrive via
+  // /api/coach-notes for live champ-select scouting; they just don't render here.)
   el.style.display = 'block'
   el.innerHTML = `<div class="ec-wrap">
     <div class="ec-title">⚔ Enemy Champions · ${modeLbl} <span class="ec-sub">W/L by the role they played · ${gamesWithData} game${gamesWithData !== 1 ? 's' : ''} with draft data</span></div>
     ${threatHtml}
     ${gamesWithData ? [['TOP', 'top'], ['JUNGLE', 'jungle'], ['MID', 'mid'], ['BOT', 'adc'], ['SUPPORT', 'support']].map(([l, r]) => row(l, byRole[r])).join('') + row('OTHER', byRole.other)
       : `<div class="empty-msg">No enemy draft data yet for ${modeLbl}. Enemy champions are recorded from games captured live.</div>`}
-    ${koHtml ? `<div class="ec-title" style="margin-top:14px">🕵 Known Opponents <span class="ec-sub">recurring enemy teams (post-game names) — check before drafting into them</span></div>${koHtml}` : ''}
   </div>`
 }
 // ── Picks & Bans tab — our pick counts (per role) + ban counts for this mode. Forever-counting.
@@ -3951,8 +3929,12 @@ function ingestGames() {
         // Per-game OUR-side roles come from the draft's slot order — backfill missing ones AND
         // re-sync when the server entry's order was corrected (e.g. a backfill that wasn't
         // role-ordered gets fixed), so Picks & Bans re-buckets to the role actually played.
-        const rl = captureToGame(d).roles
+        const cg = captureToGame(d), rl = cg.roles
         if (Object.keys(rl || {}).length && JSON.stringify(rl) !== JSON.stringify(s[mode][k].roles || null)) { s[mode][k].roles = rl; changed = true }
+        // Backfill/re-sync ENEMY bans (tracker shows both ban lists) — rows stored before this
+        // field existed pick them up from the server entry on the next ingest.
+        const eb = (cg.bans && cg.bans.their) || []
+        if (eb.length && JSON.stringify(eb) !== JSON.stringify(s[mode][k].ebans || null)) { s[mode][k].ebans = eb; changed = true }
         if (s[mode][k].q == null && d.queueId != null) { s[mode][k].q = d.queueId; changed = true }   // backfill queue type
         if (s[mode][k].side == null && d.ourSide) { s[mode][k].side = d.ourSide; changed = true }     // backfill blue/red side
         if (d.macro && JSON.stringify(d.macro) !== JSON.stringify(s[mode][k].macro || null)) { s[mode][k].macro = d.macro; changed = true }   // per-game macro (coach mode)
@@ -3967,7 +3949,7 @@ function ingestGames() {
       // of the SAME game. The adam bucket has no backfills — and its 1-champ fingerprints
       // false-positive when Adam plays the same champ twice in a day — so skip dedup there.
       if (mode !== 'adam' && fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
-      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, lossCause: d.lossCause || null, verdict: d.verdict || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
+      s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, lossCause: d.lossCause || null, verdict: d.verdict || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], ebans: (g.bans && g.bans.their) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
     }
   }
