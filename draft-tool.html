@@ -1568,7 +1568,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.clash'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.clashrec'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2533,7 +2533,10 @@ function renderTracker(el) {
   // Flex → Riot (27g, more than the store's backfills). Ranked 5's scrims are custom/tournament
   // games absent from match-v5, so Riot has 0 there → fall back to the store (matches Stats' fallback).
   const tr = teamRecord()
-  const useRiot = tr.games > 0
+  // Ranked 5's ALWAYS uses the store: match-v5 never sees the custom scrims, but it DOES see
+  // Clash (q700) games which now land in this bucket — a Riot record here would be Clash-only
+  // and silently replace the real scrim history. The store holds both, so it stays the truth.
+  const useRiot = tr.games > 0 && mainTab !== 'ranked5'
   const all = useRiot
     ? { wins: tr.wins, losses: tr.losses, games: tr.games, wr: tr.wr }
     : (() => { const a = { wins: 0, losses: 0, games: games.length, wr: 0 }; for (const g of games) g.win ? a.wins++ : a.losses++; a.wr = a.games ? Math.round(a.wins / a.games * 100) : 0; return a })()
@@ -2624,12 +2627,28 @@ function renderTracker(el) {
         const sr = { blue: { w: 0, l: 0 }, red: { w: 0, l: 0 } }
         for (const g of games) if (g.side === 'blue' || g.side === 'red') { g.win ? sr[g.side].w++ : sr[g.side].l++ }
         const sChip = s => (sr[s].w + sr[s].l) ? `<span class="track-team-lbl" style="margin-left:16px">${s.toUpperCase()} SIDE</span><span class="track-team-rec">${sr[s].w}-${sr[s].l}</span>` : ''
+        // Ranked 5's tab: Clash (q700) games live in this bucket but keep their OWN record —
+        // the scrim record and the Clash record are never mixed into one number (per Adam).
+        let recW = all.wins, recL = all.losses, clashChip = '', nLine = ''
+        if (mainTab === 'ranked5') {
+          const cl = { w: 0, l: 0 }
+          for (const g of games) if (g.q === 700) { g.win ? cl.w++ : cl.l++ }
+          const clG = cl.w + cl.l
+          if (clG) {
+            recW = 0; recL = 0
+            for (const g of games) if (g.q !== 700) { g.win ? recW++ : recL++ }
+            const cwr = Math.round(cl.w / clG * 100)
+            clashChip = `<span class="track-team-lbl" style="margin-left:16px">CLASH</span><span class="track-team-rec">${cl.w}-${cl.l}</span><span class="track-team-wr ${wrCls(cwr)}">${cwr}%</span>`
+            nLine = `${recW + recL} scrim${recW + recL !== 1 ? 's' : ''} + ${clG} clash · counts forever`
+          }
+        }
+        const recG = recW + recL, recWr = recG ? Math.round(recW / recG * 100) : 0
         return `<div class="track-team">
       <span class="track-team-lbl">RECORD · ${modeLbl} · all-time</span>
-      <span class="track-team-rec">${all.wins}-${all.losses}</span>
-      <span class="track-team-wr ${wrCls(all.wr)}">${all.games ? all.wr + '%' : '—'}</span>
-      ${sChip('blue')}${sChip('red')}
-      <span class="track-team-n">${all.games} game${all.games !== 1 ? 's' : ''} · counts forever</span>
+      <span class="track-team-rec">${recW}-${recL}</span>
+      <span class="track-team-wr ${wrCls(recWr)}">${recG ? recWr + '%' : '—'}</span>
+      ${clashChip}${sChip('blue')}${sChip('red')}
+      <span class="track-team-n">${nLine || `${recG} game${recG !== 1 ? 's' : ''} · counts forever`}</span>
     </div>`
       })()
   // Counterpick vs blind W/L (Ranked 5's, per-pick granularity from captured sequences).
