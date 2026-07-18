@@ -1556,7 +1556,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-10.coach4'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-11.videospec'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -4313,11 +4313,15 @@ function getSuggestions() {
   // BALANCED four-pillar model: ROSTER (fam) · META (meta+pro) · COMP (comp+syn+
   // timing) · COUNTERS (lane+others) carry comparable weight; comp & counters scale
   // up as the draft reveals more. Enemy predictions drop roster, lean meta/pro.
-  // COUNTERS-FIRST: solo-queue WR (meta) is a light baseline; lane/comp counters carry
-  // the weight (see wLane/wOthers/archBoost below).
+  // MASTERY-FIRST (coach-video spec, replaces counters-first): what OUR players are proven on
+  // (pool mastery + scrim records) outweighs theoretical counters — a known 4-1 champ beats a
+  // "51.8% into their mid" pick. Counters still matter (wLane below), just no longer lead.
   const W = isOurs
-    ? { fam:0.20, meta:0.10, pro:0.07, synBase:0.10 }
+    ? { fam:0.26, meta:0.10, pro:0.07, synBase:0.10 }
     : { fam:0.00, meta:0.24, pro:0.18, synBase:0.04 }
+  // AD/AP-mix balancing DROPPED per the coach videos: total damage sufficiency matters, the
+  // exact AD/AP split mostly doesn't. (Code kept behind this gate; comp flags cover damage.)
+  const USE_DMG_MIX = false
   // TAILOR flex/ranked5 to our 5-man games: the more games we have, the more our
   // real roster comfort + duo synergy drive picks (vs generic solo-queue meta).
   const rTrust = rosterTrust()
@@ -4334,6 +4338,9 @@ function getSuggestions() {
   // The enemy's FORMING archetype — draft tools that beat it once they reveal ≥2.
   const enemyProfile = teamProfile(enemySide)
   const enemyArch = enemyProfile.n >= 2 ? compArchetype(enemyProfile) : null
+  // EXODIA detection (coach-video spec): the narrower their comp (one all-in plan), the more a
+  // targeted counter pays — scale the archetype-counter boost when they're all-in.
+  const enemyNarrow = compNarrowness(enemyProfile)
   // ITEM VALUE: a one-sided enemy damage profile is countered by a tank stacking the resist.
   const enemySkew = dmgSkew(enemyProfile)
   // Lean toward comp STYLES our roster actually wins on (once we have a few games).
@@ -4449,8 +4456,8 @@ function getSuggestions() {
       //   COUNTERS = lane matchup + other enemies, grows as they reveal
       const wComp   = 0.15 + 0.06 * (aC / 5)        // team comp fit
       const wSyn    = 0.10 + 0.04 * (aC / 5)        // synergy / duos
-      const wLane   = laneOpp ? 0.28 * laneW : 0    // direct lane COUNTER — heavy in solo lanes, light in bot/jungle
-      const wOthers = 0.08 * (otherEnemies.length / 4)   // off-lane counters: minor (comp counters handled separately)
+      const wLane   = laneOpp ? 0.20 * laneW : 0    // direct lane counter — matters, but below mastery/scrim record now
+      const wOthers = 0.05 * (otherEnemies.length / 4)   // off-lane counters: minor (comp counters handled separately)
       // itero TIMING fit — reward picks matching the team's early/scaling identity.
       const myCurve = laneOutlook(c.id, role).curve
       let timingFit = 0
@@ -4476,7 +4483,7 @@ function getSuggestions() {
       // all (enemy itemizes one resist for free). Strongly favor the missing type, penalize
       // piling on more of the same. Scales up as the comp fills (last damage slot matters most).
       let dmgBalance = 0, dmgNeed = null
-      if (isOurs && pAlly.length >= 2) {
+      if (USE_DMG_MIX && isOurs && pAlly.length >= 2) {
         // Real damage carries only — exclude tagged tanks (Ornn/Leona/Sejuani/Zac) and
         // low-damage supports/enchanters. itero tankiness is too noisy (it flags AD
         // bruisers like GP and AP carries like Karthus/Ekko), so key off the Tank tag.
@@ -4533,7 +4540,7 @@ function getSuggestions() {
       }
       const score = famScore * W.fam + (m.score * fit) * W.meta + proPk * W.pro
                   + (lane || 0) * wLane + comp * wComp + others * wOthers + syn * wSyn
-                  + laneStrEff * 0.06 + timingFit + timing + flexVal + histBonus + rgPair + archBoost * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) + styleBoost + modeBias + itemBoost + dmgBalance + luluAdj + botAdj + pickOrderAdj + comfortF * 0.03 - cByPen - offRolePen - kitPen
+                  + laneStrEff * 0.06 + timingFit + timing + flexVal + (histBonus + rgPair) * 1.25 + archBoost * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) * (enemyNarrow ? 1.3 : 1) + styleBoost + modeBias + itemBoost + dmgBalance + luluAdj + botAdj + pickOrderAdj + comfortF * 0.03 - cByPen - offRolePen - kitPen
       const sc100 = Math.max(0, Math.round(score * 100))
       // GATED player: in the gated mode (e.g. Shane in Ranked 5's), only suggest champs
       // in their vouched pool for their role — don't propose off-pool picks for them.
@@ -4766,12 +4773,25 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
       const tone = rec.wr >= 60 ? ' — you beat them on it' : rec.wr <= 40 ? ' — a matchup you’ve struggled with' : ''
       muNote = `Your solo record vs ${CHAMPS[laner].name} on ${c.name}: ${rec.w}-${rec.l} (${rec.wr}%)${tone}.`
     }
-    let score = fam * 0.40 + counter * 0.24 + m.score * 0.14 + comp * 0.12 + syn * 0.10 + muBoost - cByPen
+    // SOLO LOGIC (coach-video spec, MonkeyDAdam tab): allies are randoms — their synergy and
+    // comp fit are NOISE. Score = your mastery + the enemy threat profile + champ strength only.
+    const soloPure = mainTab === 'adam'
+    let score = soloPure
+      ? fam * 0.45 + counter * 0.30 + m.score * 0.18 + muBoost - cByPen
+      : fam * 0.40 + counter * 0.24 + m.score * 0.14 + comp * 0.12 + syn * 0.10 + muBoost - cByPen
     const sc100 = Math.max(0, Math.round(score * 100))
     let reason = generatePickReason(c, me, e, allyPicks, enemyPicks)
     if (muNote) reason = reason ? reason + ' ' + muNote : muNote
     const sub = e.games ? `${ewr}% over ${e.games} of your games` : ''
-    picks.push({ id: c.id, score: sc100, reason, sub, inRole })
+    // Counterpick-only / trap-card tags (coach-video spec): a heavily-counterable champ should
+    // only come out WITH the counter window; a popular-but-weak champ is a trap.
+    let safety = null
+    if (soloPure) {
+      const bs2 = blindSafety(c.id, soloRole)
+      if (!laner && bs2.hardCounters >= 3) safety = { t: '⚠ counterpick-only', c: '#E87A65' }
+      else if (m.score < 0.35 && (m.pr || 0) > 8) safety = { t: '🃏 trap card', c: '#E8B465' }
+    }
+    picks.push({ id: c.id, score: sc100, reason, sub, inRole, safety })
   }
 
   // Only recommend champs that actually play the chosen role (playing mid → no ADCs).
@@ -5002,6 +5022,25 @@ function renderSuggestions() {
     // Adaptive counter-identity — shifts as the enemy reveals; steers the picks below.
     if (sug.counterPlan && sug.counterPlan.target)
       html += `<div class="sug-role-hdr" style="color:var(--gold-l);font-weight:600">🎯 Adapting: build <b>${sug.counterPlan.target}</b> to beat their <b>${sug.counterPlan.enemy}</b>${sug.counterPlan.locked >= 4 ? '' : ' (forming)'}</div>`
+    // PICK-ORDER ADVISOR (coach-video spec): reveal safe roles first (ADC → JG → MID → SUP →
+    // TOP baseline), and HOLD an OTP until after the ranked5 second bans — a one-trick locked
+    // early is a free target-ban/counter.
+    if ((mainTab === 'flex' || mainTab === 'ranked5') && !isBan) {
+      const open = openRolesFor(mySide)
+      if (open.length >= 2) {
+        const ORDER = ['adc', 'jungle', 'mid', 'support', 'top']
+        const seq = ORDER.filter(r => open.includes(r))
+        const otps = []
+        for (const r of open) {
+          const rp = roster.find(pp => pp.active && !pp.adamOnly && pp.role === r)
+          if (!rp || !(rp.pool || []).length) continue
+          const p0 = rp.pool[0], p1 = rp.pool[1]
+          if ((p0.games || 0) >= 8 && (!p1 || (p1.games || 0) <= (p0.games || 0) * 0.3)) otps.push(`${(rp.display || rp.name).split(' ')[0]}'s ${CHAMPS[p0.championId]?.name || 'main'}`)
+        }
+        const holdNote = mainTab === 'ranked5' && DS.step < 16 && otps.length ? ` · 🤫 hold ${otps.join(' & ')} until after 2nd bans` : ''
+        html += `<div class="sug-role-hdr">🧭 Pick order: ${seq.map(r => r.toUpperCase()).join(' → ')}${holdNote}</div>`
+      }
+    }
   }
   items.forEach((s,i) => {
     const c = CHAMPS[s.id]; if(!c) return
@@ -5215,6 +5254,22 @@ const ARCH_COUNTERS = {
 }
 // ITEM VALUE: a comp whose damage is mostly one type is countered cheaply by stacking the
 // matching resist (full-AD → armor/tanks 1v9; full-AP → MR). Returns the skew or null.
+// EXODIA / narrowness detection (coach-video spec): a comp that's ALL-IN on one plan folds
+// when you remove its key piece — and the narrower it is, the more countering it pays.
+// Generalizes the old disengage/enchanter special cases. Returns {label, key, advice} or null.
+function compNarrowness(pr) {
+  if (!pr || pr.n < 3) return null
+  const sc = pr.sc || {}
+  if (pr.hyper && ((sc.enchanter || 0) + (pr.peel || 0) >= 2))
+    return { label: 'protect-the-carry', key: 'the hypercarry', advice: 'Dive or starve the carry — the other four do nothing alone.' }
+  if ((sc.artillery || 0) + (sc.battlemage || 0) >= 3)
+    return { label: 'full poke', key: 'their poke core', advice: 'One hard engage onto the poke mages ends every fight — force it.' }
+  if ((sc.vanguard || 0) + (sc.diver || 0) >= 4)
+    return { label: 'all-in wombo', key: 'the engage ult chain', advice: 'Peel/disengage ONE ult and the rest hit nothing — track their cooldowns.' }
+  if ((sc.catcher || 0) >= 2 && (sc.assassin || 0) >= 1)
+    return { label: 'pick squad', key: 'their catch tools', advice: 'Group and ward — no isolated targets means they have no game plan.' }
+  return null
+}
 function dmgSkew(profile) {
   if (!profile || profile.n < 3) return null
   if (profile.adPct >= 72) return { type: 'AD', resist: 'armor', pct: profile.adPct }
@@ -5415,6 +5470,15 @@ function renderComp() {
     const verdict = getDraftVerdict()
     let html = ''
     if (verdict) html += `<div class="draft-verdict" style="border-color:${verdict.verdictColor}22;color:${verdict.verdictColor}">${verdict.verdict}</div>`
+    // EXPECTATION MANAGEMENT (coach-video spec): an uphill FINAL draft gets a mindset line —
+    // same call the verdict-calibration snapshot uses.
+    if (mainTab === 'flex' || mainTab === 'ranked5') {
+      const p2 = teamProfile(mySide), e2 = teamProfile(otherSide())
+      const q2 = draftQualityScore(p2) - draftQualityScore(e2)
+      const oa2 = compArchetype(p2), ea2 = compArchetype(e2)
+      const pts2 = (q2 >= 6 ? 1 : q2 <= -6 ? -1 : 0) + (ARCH_COUNTERS[ea2] === oa2 ? 1 : ARCH_COUNTERS[oa2] === ea2 ? -1 : 0)
+      if (pts2 < 0) html += `<div class="wc-item" style="color:var(--gray-l);margin:4px 2px">🧠 Uphill draft — being behind early is NORMAL here, not a losing sign. Skip even fights; play only your win condition: ${WINCON[oa2] || 'scale and take what they give.'}</div>`
+    }
     // HOW DO WE WIN THIS GAME — focused game plan for our side.
     const gp = mainTab !== 'solo' ? gamePlan(mySide, otherSide()) : null
     if (gp) {
@@ -5493,6 +5557,8 @@ function renderComp() {
         const answersOpen = DS[mySide].picks.filter(Boolean).length < 5
         inner += `<div class="wc-item" style="color:#E87A65">⚠ Their peel/disengage (${disTools.join(', ')}) blunts our engage — a pattern we LOSE to.${answersOpen ? ' Answers still open: add poke/siege or a flank angle with the remaining picks.' : ''}</div>`
       }
+      // EXPECTATION MANAGEMENT (video spec): an uphill call should come with a mindset line.
+      if (verdict[0] === 'UNFAVORABLE') inner += `<div class="wc-item" style="color:var(--gray-l)">🧠 Expectation check: this style matchup is uphill — being behind early is NORMAL here, not a sign it's lost. Don't tilt into even fights; play only your win condition and take what they give.</div>`
       html += `<div class="wc-block ${usCls}"><div class="wc-lbl">⚔ Style matchup</div>${inner}</div>`
     }
     // Compiled from history: enemy champs / comps the roster keeps losing to.
@@ -5515,9 +5581,15 @@ function renderComp() {
     // ITEM VALUE — exploit a one-sided enemy damage profile with a tank (stack the resist).
     const eSkew = dmgSkew(e)
     if (eSkew) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:var(--green)">Item-value edge</div><div class="wc-item">Enemy is ${eSkew.pct}% ${eSkew.type} — a tank stacking ${eSkew.resist} shreds them. Favor a beefy frontline.</div></div>`
-    // ITEM VALUE — warn when OUR comp is one-sided (enemy itemizes one resist for free).
-    const ourSkew = dmgSkew(p)
-    if (ourSkew) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ One-sided damage</div><div class="wc-item">You're ${ourSkew.pct}% ${ourSkew.type} — they'll itemize ${ourSkew.resist} cheaply against your whole team. Add ${ourSkew.type === 'AD' ? 'AP' : 'AD'} damage.</div></div>`
+    // COACH FLAGS (video spec): TOTAL damage + engage-count sanity replace the AD/AP-mix nag.
+    if (p.n >= 4) {
+      if ((p.threats || 0) <= 1) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Low total damage</div><div class="wc-item">Only ${p.threats || 0} real damage threat${(p.threats || 0) === 1 ? '' : 's'} — you can't kill a frontline. Make the remaining pick${p.n === 4 ? '' : 's'} a damage carry.</div></div>`
+      if ((p.engage || 0) === 0 && (p.cc || 0) < 2) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ No engage</div><div class="wc-item">Nobody starts a fight and nobody locks a target — you'll be reacting all game. Add an initiator or hard CC.</div></div>`
+      if ((p.engage || 0) >= 3) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E8B465">⚠ Triple engage</div><div class="wc-item">${p.engage} initiators is redundant — who follows up with damage? Convert the next slot to a carry.</div></div>`
+    }
+    // 🃏 EXODIA alert — their comp is all-in on one plan; name the piece that breaks it.
+    const nrw = compNarrowness(e)
+    if (nrw) html += `<div class="wc-block ${themCls}"><div class="wc-lbl" style="color:var(--gold-l)">🃏 Exodia alert</div><div class="wc-item">Their comp is ALL-IN on <b>${nrw.label}</b> — remove ${nrw.key} and it folds. ${nrw.advice}</div></div>`
     // ROSTER NOTE — we tend to struggle vs scaling split-pushers; flag if the enemy has one.
     const sp = enemySplitPushers(otherSide())
     if (sp.length) html += `<div class="wc-block ${themCls}"><div class="wc-lbl" style="color:var(--gray-l)">📝 Roster note</div><div class="wc-item">We tend to struggle vs scaling split-pushers — ${sp.map(id => CHAMPS[id].name).join(', ')} can 1v1 a sidelane & take towers late. Match the sidelane, group for objectives, or keep pick/wave-clear pressure.</div></div>`
