@@ -439,6 +439,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
       <span class="bans-toggle-lbl">BANS</span>
       <div class="toggle-btn off" id="bans-toggle" onclick="toggleBans()" title="Toggle bans on/off"></div>
     </div>
+    <button class="btn" id="gameplan-btn" onclick="exportGamePlan()" title="Copy a one-screen game plan for the locked draft — paste it in team chat during load screen" style="font-size:10px;padding:3px 10px">🗒 Plan</button>
     <button class="btn" onclick="undoLast()">↩ Undo</button>
     <button class="btn primary hidden" id="save-draft-hdr" onclick="openSaveDraft()" style="font-size:10px;padding:4px 10px">💾 Save Draft</button>
     <button class="btn danger" onclick="resetDraft()">Reset</button>
@@ -1277,7 +1278,22 @@ function lanesAs(champId, role) {
 // win rate weighted by matches played (pick rate = confidence), blended with the
 // champ's RANK in that role — so a rank-44, low-play pick scores low even if its
 // raw WR looks ~50%. No more fake tier-fallback scores.
+// PER-TIER WINRATE OVERLAY (coach ask): Cowork pushes our bracket's op.gg tier winrates to
+// /api/tier-stats (the tier pages are JS-rendered, unscrapeable by the refresh script). When
+// present, they nudge the meta score toward how the champ performs AT OUR RANK.
+let _tierStats = null
+function ensureTierStats() {
+  fetch('/api/tier-stats', { cache: 'no-store' }).then(r => r.json())
+    .then(d => { if (d && d.champs && Object.keys(d.champs).length) _tierStats = d }).catch(() => {})
+}
+function tierWrOf(champId) {
+  if (!_tierStats) return null
+  const e = _tierStats.champs[CHAMPS[champId]?.name]
+  return e ? e.wr : null
+}
 function metaForRole(champId, role) {
+  const tw = tierWrOf(champId)
+  const tierBlend = s => tw == null ? s : s * 0.75 + Math.max(0, Math.min(1, (tw - 47) / 7)) * 0.25
   const st = champStats(champId)
   if (st) {
     let d = role && st[role] ? st[role] : null
@@ -1288,12 +1304,12 @@ function metaForRole(champId, role) {
       let s = wrScore * conf + 0.5 * (1 - conf)                // low sample → toward neutral
       const rankScore = Math.max(0, Math.min(1, 1 - (d.rank - 1) / 35))  // rank 1→1, 36+→0
       s = s * 0.55 + rankScore * 0.45
-      return { wr: d.wr, pr: d.pr, score: s, rank: d.rank, tier: d.tier }
+      return { wr: d.wr, pr: d.pr, score: tierBlend(s), rank: d.rank, tier: d.tier, tierWr: tw }
     }
   }
   const td = TIER_DATA[champId] || {}
   const tier = td.tier || 3
-  return { wr: null, pr: null, score: TIER_SCORES[tier - 1] ?? 0.4 }
+  return { wr: null, pr: null, score: tierBlend(TIER_SCORES[tier - 1] ?? 0.4), tierWr: tw }
 }
 // Roles ordered by how much the champ actually plays them (most-played first).
 function roleListOrdered(champId) {
@@ -1568,7 +1584,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.bans2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.coach5'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1808,6 +1824,19 @@ function maybePromptLossTag() {
     `<button class="ltb skip" onclick="tagLoss(null)">skip</button>`
   bar.classList.remove('hidden')
 }
+// Tag a SPECIFIC past game from the tracker's untagged-loss nag (the post-game bar only
+// catches losses within 30 min). Store rows hold the prefix-stripped id — resolve the real
+// server gameId from the live-drafts mirror before POSTing.
+async function tagLossFor(storeId, cause) {
+  const entry = historyLoad().find(x => x.gameId != null && numId(x.gameId) === String(storeId))
+  const gid = entry ? entry.gameId : storeId
+  try {
+    await fetch('/api/game-note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameId: gid, cause }) })
+    await mergeLiveDrafts()
+    renderRoster()   // routes to the tracker when that view is open — row flips to the tag
+  } catch {}
+}
+window.tagLossFor = tagLossFor
 async function tagLoss(cause) {
   const bar = document.getElementById('loss-tag-bar')
   const gid = bar && bar.dataset.gid
@@ -1896,8 +1925,8 @@ async function pollLive() {
 // ── Enemy scouting (Ranked 5's, when summoner names are visible in champ select) ──
 // Pulls each enemy summoner's op.gg ranked pool via the companion and aggregates a
 // comfort map (championId -> games/wins/who) used to TARGET-BAN their best champs.
-let _scout = { comfort: {}, fetched: new Set() }
-function resetScout() { _scout = { comfort: {}, fetched: new Set() } }
+let _scout = { comfort: {}, players: {}, fetched: new Set() }
+function resetScout() { _scout = { comfort: {}, players: {}, fetched: new Set() } }
 async function scoutEnemy(name, tag) {
   const key = (name || '').toLowerCase(); if (!key || _scout.fetched.has(key)) return
   _scout.fetched.add(key)
@@ -1905,6 +1934,7 @@ async function scoutEnemy(name, tag) {
     const r = await fetch(`/api/scout?name=${encodeURIComponent(name)}&tag=${encodeURIComponent(tag || 'NA1')}`)
     const d = await r.json()
     if (!d || !d.ok || !Array.isArray(d.pool)) return
+    _scout.players[name] = d.pool.filter(e => (e.games || 0) >= 3)   // per-opponent pool → ban brief
     for (const e of d.pool) {
       if (e.games < 3) continue
       const m = _scout.comfort[e.championId] = _scout.comfort[e.championId] || { games: 0, wins: 0, who: [] }
@@ -1912,6 +1942,37 @@ async function scoutEnemy(name, tag) {
     }
     render()   // refresh ban suggestions with the new intel
   } catch { /* companion/op.gg hiccup — ignore */ }
+}
+// OPPONENT-BAN BRIEF (coach ask): per scouted opponent, rank their bannable champs by
+// their-mastery × our-threat-history × our-lane-vulnerability. Renders during phase 1 bans.
+function opponentBanBrief() {
+  const out = []
+  const ourByRole = {}
+  for (const p of roster) if (p.active && !p.adamOnly && ALL_ROLES.includes(p.role))
+    ourByRole[p.role] = (p.pool || []).slice(0, 2).map(e => e.championId).filter(Boolean)
+  for (const [name, pool] of Object.entries(_scout.players)) {
+    const targets = []
+    for (const e of pool) {
+      if ((e.games || 0) < 5 || !CHAMPS[e.championId]) continue
+      const wrD = 50 + (((e.games ? Math.round((e.wins || 0) / e.games * 100) : 50)) - 50) * shrinkN(e.games)
+      const mastery = Math.min(1, e.games / 25) * (0.4 + 0.6 * wrD / 100)
+      const threat = 1 + struggleBanBoost(e.championId) * 3          // our scrim history vs it
+      let vuln = 1                                                    // does it counter OUR mains?
+      const whys = []
+      for (const r of ALL_ROLES) {
+        if (!lanesAs(e.championId, r)) continue
+        for (const oid of (ourByRole[r] || [])) if (beatsInLane(e.championId, oid)) {
+          vuln += 0.2 * (LANE_COUNTER_W[r] ?? 0.6)
+          whys.push(`counters our ${CHAMPS[oid]?.name || r}`)
+        }
+      }
+      if (struggleBanBoost(e.championId) > 0) { const hr = historyStats().enemy[CHAMPS[e.championId].name]; whys.push(`we're ${hr.w}-${hr.l} facing it`) }
+      targets.push({ id: e.championId, games: e.games, wr: e.games ? Math.round((e.wins || 0) / e.games * 100) : 0, score: mastery * threat * vuln, why: whys.slice(0, 2).join(' · ') })
+    }
+    targets.sort((a, b) => b.score - a.score)
+    if (targets.length) out.push({ name, targets: targets.slice(0, 3) })
+  }
+  return out.sort((a, b) => (b.targets[0]?.score || 0) - (a.targets[0]?.score || 0)).slice(0, 5)
 }
 // Scout the enemy team's named summoners from a live champ-select payload.
 function scoutFromLive(s) {
@@ -1930,6 +1991,7 @@ function startLive() {
   fetch('/api/lcu', { cache: 'no-store' }).then(r => {
     if (!r.ok) return
     _companionPresent = true   // enables live key-refresh in the popup
+    ensureTierStats()          // per-tier winrate overlay (Cowork-pushed, /api/tier-stats)
     const modal = document.getElementById('riot-key-modal')
     if (modal && !modal.classList.contains('hidden')) openRiotKeyModal()   // refresh text now that companion is known
     setLiveStatus('live ready', 'on')
@@ -2392,7 +2454,7 @@ function renderRoster() {
       const wrClass = entry.winRate >= 50 ? '' : ' bad'
       return `<div class="pc-pool-icon" title="${c.name} — ${entry.games}g ${entry.winRate}%WR">
         <img src="${c.img}" alt="${c.name}" onerror="this.style.display='none'"/>
-        <div class="pool-wr${wrClass}">${entry.winRate}%</div>
+        <div class="pool-wr${wrClass}">${entry.winRate}%<span style="opacity:.6">·${entry.games}</span></div>
       </div>`
     }).join('')
     const emptyDraftView = poolView === 'drafttool' && !topPool.length
@@ -2612,7 +2674,10 @@ function renderTracker(el) {
       ? `<span class="rg-bans"><span class="rg-bans-lbl">${lbl}</span>${ids.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="${who} ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
       : ''
     const bansHtml = banGroup('BANS', ourBans, 'Our') + banGroup('THEIRS', theirBans, 'Their')
-    const lcChip = !g.win && g.lossCause ? `<span class="rg-losscause" title="tagged loss cause">${esc(g.lossCause)}</span>` : ''
+    const lcChip = !g.win && g.lossCause ? `<span class="rg-losscause" title="tagged loss cause">${esc(g.lossCause)}</span>`
+      // UNTAGGED-LOSS NAG (coach ask): old losses never got the post-game prompt — tag them
+      // right here on the row so the loss-cause ledger fills in.
+      : (!g.win && mainTab !== 'adam') ? `<span class="rg-losscause" style="opacity:.85" title="untagged loss — click what cost it">tag: ${['draft', 'early game', 'macro', 'throw'].map(c2 => `<button class="ltb" style="padding:0 4px;font-size:9px" onclick="event.stopPropagation();tagLossFor('${esc(g.id)}','${c2}')">${c2}</button>`).join('')}</span>` : ''
     return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}${lcChip}<span class="rg-champs">${champs}</span>${bansHtml}${mChip}</div>`
   }).join('')
   // MonkeyDAdam tab: the header record is PER GAME MODE (never one combined number).
@@ -2669,8 +2734,11 @@ function renderTracker(el) {
     let vN = 0
     for (const g of games) if (g.verdict && vc[g.verdict.call]) { vN++; g.win ? vc[g.verdict.call].w++ : vc[g.verdict.call].l++ }
     if (vN >= 2) {
+      // Per-call hit rate (coach ask): a "favorable" call HITS when we win; an "unfavorable"
+      // call hits when we lose (the read was right even though we lost). "Even" has no hit.
+      const hit = (b, invert) => { const n2 = b.w + b.l; if (!n2) return ''; const h = invert ? b.l : b.w; return ` (${Math.round(h / n2 * 100)}% hit, n=${n2})` }
       const right = vc.favorable.w + vc.unfavorable.l, called = vc.favorable.w + vc.favorable.l + vc.unfavorable.w + vc.unfavorable.l
-      vcHtml = `<div class="track-cp" title="End-of-draft verdicts stored per game vs the actual result — is the draft engine's read trustworthy?">🔮 Verdict calibration: favorable <b>${vc.favorable.w}-${vc.favorable.l}</b> · even <b>${vc.even.w}-${vc.even.l}</b> · unfavorable <b>${vc.unfavorable.w}-${vc.unfavorable.l}</b>${called ? ` — decisive calls right <b>${Math.round(right / called * 100)}%</b>` : ''}</div>`
+      vcHtml = `<div class="track-cp" title="End-of-draft verdicts stored per game vs the actual result — is the draft engine's read trustworthy? Hit = the call matched the result.">🔮 Verdict calibration: favorable <b>${vc.favorable.w}-${vc.favorable.l}</b>${hit(vc.favorable)} · even <b>${vc.even.w}-${vc.even.l}</b> (n=${vc.even.w + vc.even.l}) · unfavorable <b>${vc.unfavorable.w}-${vc.unfavorable.l}</b>${hit(vc.unfavorable, true)}${called ? ` — decisive calls right <b>${Math.round(right / called * 100)}%</b> of ${called}` : ''}</div>`
     }
   }
   // Comp style matchup matrix (ranked5) — our archetype vs theirs.
@@ -2702,8 +2770,13 @@ function renderTracker(el) {
     }
     if (phLines.length) phHtml = `<div class="track-cp"><b>🧼 Pool hygiene</b> <span class="ec-sub">from each player's top champs — overlaps &amp; threat-coverage gaps</span>${phLines.join('')}</div>`
   }
+  // Untagged-loss nag (coach ask): losses without a cause tag are unlearnable — surface the
+  // count; each untagged row below carries its own inline tag buttons.
+  const untagged = mainTab === 'adam' ? 0 : games.filter(g => !g.win && !g.lossCause).length
+  const nagHtml = untagged ? `<div class="track-cp" style="color:var(--gold-l)">📋 <b>${untagged} loss${untagged !== 1 ? 'es' : ''} untagged</b> — hit a cause button on the red rows below so the loss ledger teaches the drafter</div>` : ''
   el.innerHTML = `<div class="tracker">
     ${header}
+    ${nagHtml}
     ${vcHtml}
     ${cpHtml}
     ${amHtml}
@@ -3393,7 +3466,7 @@ function rosterPairBoost(champId, allyPicks) {
     if (!a || a === champId) continue
     const k = champId < a ? champId + '|' + a : a + '|' + champId
     const p = st.pair[k]; if (!p || p.w + p.l < 2) continue
-    boost += (p.w / (p.w + p.l) - 0.5) * 0.12; n++
+    boost += (p.w / (p.w + p.l) - 0.5) * 0.12 * shrinkN(p.w + p.l); n++
   }
   return n ? Math.max(-0.08, Math.min(0.14, boost)) : 0
 }
@@ -4080,6 +4153,9 @@ function historyRecord(champId) {
   const g = r.w + r.l
   return { w:r.w, l:r.l, g, wr: g ? Math.round(r.w / g * 100) : 0 }
 }
+// SAMPLE-SIZE DAMP (coach ask): a 2-0 record is a hint, not a fact. Shrinks any record-based
+// boost toward zero below ~5 games (n/(n+5): 2g→29%, 5g→50%, 15g→75% of full weight).
+const shrinkN = n => n / (n + 5)
 // Net learning bonus: our champ WR + synergy with locked allies + edge vs locked
 // enemies. Bounded so a few games nudge, they don't dominate. Grows with our data.
 function historyBoost(champId) {
@@ -4087,16 +4163,16 @@ function historyBoost(champId) {
   const S = historyStats()
   let boost = 0
   const r = S.champ[name]
-  if (r && r.w + r.l >= 2) boost += Math.max(-0.10, Math.min(0.12, (r.w - r.l) / 12))
+  if (r && r.w + r.l >= 2) boost += Math.max(-0.10, Math.min(0.12, (r.w - r.l) / 12)) * shrinkN(r.w + r.l)
   const allies = DS[mySide].picks.filter(Boolean).map(id => CHAMPS[id]?.name).filter(Boolean)
   for (const a of allies) {
     const pr = S.pair[name < a ? name + '|' + a : a + '|' + name]
-    if (pr && pr.w + pr.l >= 2) boost += Math.min(0.06, (pr.w - pr.l) / 20)
+    if (pr && pr.w + pr.l >= 2) boost += Math.min(0.06, (pr.w - pr.l) / 20) * shrinkN(pr.w + pr.l)
   }
   const enemies = DS[otherSide()].picks.filter(Boolean).map(id => CHAMPS[id]?.name).filter(Boolean)
   for (const e of enemies) {
     const vr = S.vs[name + '>' + e]
-    if (vr && vr.w + vr.l >= 2) boost += Math.min(0.06, (vr.w - vr.l) / 20)
+    if (vr && vr.w + vr.l >= 2) boost += Math.min(0.06, (vr.w - vr.l) / 20) * shrinkN(vr.w + vr.l)
   }
   return Math.max(-0.12, Math.min(0.20, boost))
 }
@@ -4924,7 +5000,9 @@ function getAramSuggestions(used) {
       for (const r of roles) { const m = metaForRole(c.id, r); if (m && m.score > meta) meta = m.score }
     }
     const e = poolBy[c.id]
-    const fam = e ? Math.min(1, (e.games / 20) * 0.6 + ((e.winRate || 0) / 100) * 0.4) : 0
+    // Damp the personal WR toward 50 on tiny samples (2-0 on a champ ≠ 100% champ).
+    const eWrD = e ? 50 + ((e.winRate || 0) - 50) * shrinkN(e.games || 0) : 0
+    const fam = e ? Math.min(1, (e.games / 20) * 0.6 + (eWrD / 100) * 0.4) : 0
     const pb = prefBoost(c.id)
     const score = meta * 0.45 + fam * 0.40 + pb
     const bits = []
@@ -5086,10 +5164,25 @@ function renderSuggestions() {
   const isBan = effTab==='bans'
   let html = ''
   // Header reflects the current phase
-  if (isBan)
+  if (isBan) {
     html += sug.enemyBanTurn
       ? `<div class="sug-role-hdr">🔮 <b>Enemy would ban</b> · what they'd take from you · patch ${PATCH}</div>`
       : `<div class="sug-role-hdr">🚫 <b>Ban phase</b> · biggest threats · patch ${PATCH}</div>`
+    // OPPONENT-BAN BRIEF (coach ask): when enemy names are scouted (Clash shows them live),
+    // rank each opponent's bannable mains — their mastery × our threat history × our lane
+    // vulnerability. Cowork's §3 habit note for this exact lineup rides along when it exists.
+    if ((mainTab === 'flex' || mainTab === 'ranked5') && Object.keys(_scout.players).length) {
+      const brief = opponentBanBrief()
+      if (brief.length) {
+        const enames = DS[otherSide()].names.filter(Boolean)
+        const habit = enames.length >= 3 && _coachNotes && _coachNotes.scout && _coachNotes.scout[enames.slice().sort().join('|')]
+        html += `<div class="sug-role-hdr" style="font-weight:600">📇 <b>Opponent ban brief</b> <span class="ec-sub">their mastery × our history × counters our mains</span></div>`
+        if (habit) html += `<div class="sug-role-hdr" style="color:var(--gray-l)">📋 ${esc(habit)}</div>`
+        for (const o of brief)
+          html += `<div class="sug-role-hdr" style="font-weight:500">${esc(o.name)}: ${o.targets.map(t => `<b>${CHAMPS[t.id].name}</b> <span class="ec-sub">${t.games}g ${t.wr}%${t.why ? ' — ' + esc(t.why) : ''}</span>`).join(' · ')}</div>`
+      }
+    }
+  }
   else {
     const rolesArr = sug.roles || []
     const label = rolesArr.length === 1 ? rolesArr[0].toUpperCase()
@@ -5132,6 +5225,17 @@ function renderSuggestions() {
         const notes = []
         if (mainTab === 'ranked5' && DS.step < 16 && holds.length) notes.push(`🤫 hold ${holds.join(' & ')} until after 2nd bans`)
         if (hovers.length) notes.push(`⚠ ${hovers.join(' & ')} is hard-counterable — teammates blind first, they hover it`)
+        // SIDE-AWARE PLAN (coach ask): blue's edge is B1 — spend it on the power/flex pick;
+        // red's edge is answering — its pick pairs land AFTER seeing blue's, so plan the
+        // counterpick slots. Both sides get an explicit LAST-PICK plan: hold the most
+        // counterpick-sensitive open role (top > mid > support > adc > jungle) for last.
+        if (mySide === 'blue' && DS[mySide].picks.filter(Boolean).length === 0)
+          notes.push(`🥇 B1 = the one true power pick — take the strongest flex/OP on the board, not a comfort pick`)
+        if (mySide === 'red')
+          notes.push(`🛡 red side: every pick pair answers theirs — leave your counterpick roles open longest`)
+        const CP_SENS = ['top', 'mid', 'support', 'adc', 'jungle']
+        const lastR = CP_SENS.find(r => open.includes(r))
+        if (lastR) notes.push(`🧷 last-pick plan: save <b>${lastR.toUpperCase()}</b> for the full counterpick`)
         html += `<div class="sug-role-hdr">🧭 Pick order: ${seq.map(r => r.toUpperCase()).join(' → ')}${notes.length ? ' · ' + notes.join(' · ') : ''}</div>`
       }
     }
@@ -5260,6 +5364,54 @@ function getDraftVerdict() {
 
   return { verdict: scoreLine + verdict + extra, verdictColor }
 }
+// GAME-PLAN CARD (coach ask): once the draft is locked, one click copies a load-screen-sized
+// plan — comps, verdict, win condition, teamfight execution, focus targets, lane reads,
+// history warnings, per-champ win-by notes. Paste it in team chat.
+function exportGamePlan() {
+  const us = mySide, them = otherSide()
+  if (DS[us].picks.filter(Boolean).length < 5 || DS[them].picks.filter(Boolean).length < 5) {
+    alert('Game plan needs all 10 picks locked first.'); return
+  }
+  const nameOf = id => CHAMPS[id]?.name || '?'
+  const line = side => ALL_ROLES.map((r, i) => {
+    const idx = (DS[side].roles || ALL_ROLES).indexOf(r)
+    const id = DS[side].picks[idx >= 0 ? idx : i]
+    return `${(ROLE_LABELS[r] || r).toUpperCase()} ${id ? nameOf(id) : '—'}`
+  }).join(' | ')
+  const S = historyStats()
+  const L = []
+  L.push(`🗒 GAME PLAN · ${modeLabel()} · ${us.toUpperCase()} side`)
+  L.push(`US:   ${line(us)}`)
+  L.push(`THEM: ${line(them)}`)
+  const v = getDraftVerdict(); if (v) L.push(`READ: ${v.verdict}`)
+  for (const wc of getWinCons(us).slice(0, 2)) L.push(`WIN CON: ${wc}`)
+  const arch = compArchetype(teamProfile(us))
+  if (TEAMFIGHT[arch]) L.push(`FIGHT (${arch}): ${TEAMFIGHT[arch]}`)
+  const kill = primaryCarry(them), guard = primaryCarry(us)
+  if (kill) L.push(`FOCUS: kill ${nameOf(kill)} first${guard ? ` · keep ${nameOf(guard)} alive` : ''}`)
+  // Lane reads — role-matched, from the curated counter data (only speak when it has an opinion).
+  for (const r of ALL_ROLES) {
+    const oi = (DS[us].roles || ALL_ROLES).indexOf(r), ei = (DS[them].roles || ALL_ROLES).indexOf(r)
+    const o = DS[us].picks[oi], e = DS[them].picks[ei]
+    if (!o || !e) continue
+    const win = beatsInLane(o, e), lose = beatsInLane(e, o)
+    if (win && !lose) L.push(`LANE ${r.toUpperCase()}: ${nameOf(o)} beats ${nameOf(e)} — press the edge`)
+    else if (lose && !win) L.push(`LANE ${r.toUpperCase()}: ${nameOf(e)} beats ${nameOf(o)} — play safe, ask for jungle`)
+  }
+  for (const id of DS[them].picks.filter(Boolean)) {
+    const hr = S.enemy[nameOf(id)]
+    if (hr && hr.w + hr.l >= 2 && hr.l > hr.w) L.push(`⚠ HISTORY: we're ${hr.w}-${hr.l} vs ${nameOf(id)} — don't repeat the script`)
+  }
+  for (const id of DS[us].picks.filter(Boolean)) {
+    const cc = conceptOf(id)
+    if (cc && cc.winsBy) L.push(`${nameOf(id)}: ${cc.winsBy}`)
+  }
+  const txt = L.join('\n')
+  const done = ok => { const b = document.getElementById('gameplan-btn'); if (b) { b.textContent = ok ? '✓ copied' : '🗒 Plan'; setTimeout(() => { b.textContent = '🗒 Plan' }, 2500) } }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => done(true)).catch(() => { prompt('Copy the plan:', txt); done(false) })
+  else { prompt('Copy the plan:', txt); done(false) }
+}
+window.exportGamePlan = exportGamePlan
 // The single biggest damage threat on a side — the champ to play around / shut down.
 function primaryCarry(side) {
   const ids = DS[side].picks.filter(Boolean)

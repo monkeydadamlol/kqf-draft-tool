@@ -606,6 +606,37 @@ http.createServer(async (req, res) => {
     });
     return;
   }
+  // PER-TIER WINRATES (Cowork-supplied from op.gg tier pages, which are JS-rendered so the
+  // refresh script can't scrape them). Stored in tier-stats.json (gitignored). Shape:
+  //   { "tier": "emerald", "updated": ISO, "champs": { "<Champ Name>": { "wr": 51.2,
+  //     "games": 12345, "role": "mid" } } }
+  // POST merges champs (send {tier, champs}); champ names must match ddragon display names.
+  const TIER_FILE = path.join(ROOT, 'tier-stats.json');
+  if (url === '/api/tier-stats' && req.method === 'GET') {
+    let t = { tier: null, champs: {} }; try { t = JSON.parse(fs.readFileSync(TIER_FILE, 'utf8')); } catch {}
+    return J(res, 200, t);
+  }
+  if (url === '/api/tier-stats' && req.method === 'POST') {
+    let body = ''; req.on('data', c => { body += c; if (body.length > 500000) req.destroy(); });
+    req.on('end', () => {
+      try {
+        const p = JSON.parse(body);
+        let t = { tier: null, champs: {} }; try { t = JSON.parse(fs.readFileSync(TIER_FILE, 'utf8')); } catch {}
+        if (p.tier) t.tier = String(p.tier).toLowerCase().slice(0, 20);
+        t.champs = t.champs || {};
+        if (p.champs && typeof p.champs === 'object') for (const k in p.champs) {
+          const e = p.champs[k] || {};
+          const wr = Number(e.wr), games = Number(e.games);
+          if (!isFinite(wr) || wr < 30 || wr > 70) continue;   // sanity: op.gg tier WRs live in this band
+          t.champs[k] = { wr, games: isFinite(games) ? games : null, role: e.role ? String(e.role).slice(0, 10) : null };
+        }
+        t.updated = new Date().toISOString();
+        fs.writeFileSync(TIER_FILE, JSON.stringify(t, null, 2));
+        J(res, 200, { ok: true, tier: t.tier, champs: Object.keys(t.champs).length });
+      } catch { J(res, 400, { ok: false, error: 'bad payload' }); }
+    });
+    return;
+  }
   // Live refresh progress — the popup shows the pull's latest log line while it runs and can
   // report a FAILURE instantly (e.g. key not activated yet) instead of spinning blind.
   if (url === '/api/refresh-status') {
