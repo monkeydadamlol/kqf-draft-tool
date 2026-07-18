@@ -372,7 +372,9 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .st-sync{margin-left:auto;font-size:10px;font-weight:600;color:var(--gold-l);cursor:pointer;border:1px solid var(--gold-d);border-radius:4px;padding:2px 8px}
 .st-sync:hover{background:var(--gold-d);color:var(--dark2)}
 .st-title{display:flex;align-items:center;gap:8px}
-#roster-cards.rc-full{width:100%;flex-basis:100%;max-height:none;overflow:visible}
+/* Data views (Tracker/Enemy/Stats/…) fill the strip and SCROLL — the body is a fixed 100vh
+   with overflow hidden, so without this cap anything taller than the window was unreachable. */
+#roster-cards.rc-full{width:100%;flex-basis:100%;max-height:calc(100vh - 165px);overflow-y:auto;padding-right:4px}
 .pr-del{margin-left:auto;color:var(--gray-l);cursor:pointer;font-size:11px;padding:0 6px}
 .pr-del:hover{color:var(--red)}
 .track-cards{display:flex;gap:6px;flex-wrap:wrap}
@@ -385,7 +387,8 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .tracker .good{color:var(--green)}
 .tracker .bad{color:#E87A65}
 .rg-list-lbl{font-size:10px;font-weight:700;letter-spacing:1px;color:var(--gold);margin-top:4px}
-.rg-list{display:flex;flex-direction:column;gap:3px;max-height:70vh;overflow-y:auto}
+/* No inner cap — the rc-full container above is the single scroll surface for data views. */
+.rg-list{display:flex;flex-direction:column;gap:3px}
 .rg-row{display:flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--gold-d);border-radius:4px;background:var(--dark3)}
 .rg-res{width:15px;height:15px;border-radius:3px;font-size:9px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff}
 .rg-res.w{background:var(--green)}
@@ -1584,7 +1587,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.coach5'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.scroll'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
