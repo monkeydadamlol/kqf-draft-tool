@@ -560,6 +560,10 @@ const KQF_ROSTER = [
   { name:'yoitssam',        display:'YoitsSam',        defaultRole:'support', isSub:false, opggTag:'NA1'   },
   { name:'lp fisherman',    display:'LP Fisherman',    defaultRole:'adc',     isSub:true,  opggTag:'NA1'   },
   { name:'maul me maybe',   display:'Maul Me Maybe',   defaultRole:'mid',     isSub:true,  opggTag:'NA1'   },
+  // Rotating 5th for Ranked 5's (per Adam 7/18): a DIFFERENT random/fill human each time, so
+  // there's no op.gg account to pull — stats/picks all record under this one 'random' slot.
+  // 4 core roster + this fill = a full Ranked 5's team (companion counts 4-of-5 for q710/700).
+  { name:'random',          display:'Random (fill)',   defaultRole:'support', isSub:true,  opggTag:'',  fill:true },
   // Adam's off-accounts — MonkeyDAdam tab ONLY (adamOnly hides them from the team tabs/roster).
   { name:'shinytinkaton',   display:'shinytinkaton',   defaultRole:'adc',     isSub:true,  opggTag:'0959', adamOnly:true },
   { name:'auto10deaths',    display:'auto10deaths',    defaultRole:'adc',     isSub:true,  opggTag:'NA1',  adamOnly:true },
@@ -1595,7 +1599,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.tierconf'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.fill'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1709,10 +1713,16 @@ function syncLobbyRoster(s) {
   const entries = (t.picks || []).filter(p => p.name)
   if (entries.length < 5) return
   const present = new Map()   // rosterKey → client-assigned role (or null when hidden, e.g. Ranked 5's)
+  const unmatched = []
   for (const e of entries) {
     const rp = roster.find(p => !p.adamOnly && fold(p.display || p.name) === fold(e.name))
     if (rp) present.set(rp.name, (e.role && ALL_ROLES.includes(e.role)) ? e.role : null)
+    else unmatched.push(e)
   }
+  // Ranked 5's runs 4 core + ONE rotating random (per Adam) — the unknown 5th activates the
+  // 'random' fill slot, carrying their client-assigned role when the lobby exposes it.
+  if (s.mode === 'ranked5' && present.size === 4 && unmatched.length === 1 && roster.some(p => p.fill))
+    present.set('random', (unmatched[0].role && ALL_ROLES.includes(unmatched[0].role)) ? unmatched[0].role : null)
   if (present.size < 5) return
   const sig = [...present.keys()].sort().join(',') + '|' + [...present.values()].join(',')
   if (sig === _lobbySig) return   // this lobby is already applied — don't fight manual tweaks
@@ -1724,6 +1734,9 @@ function syncLobbyRoster(s) {
   // role-keyed prefs pull him to mid); then current role, default role, pref-known roles.
   const players = [...present.keys()].map(k => roster.find(pp => pp.name === k)).filter(Boolean)
   const fit = (p, r) => {
+    // Random (fill) is role-agnostic by definition — a mild flat fit everywhere (client-assigned
+    // role still wins at +100) so the core four land their real roles and the fill takes what's left.
+    if (p.fill) return present.get(p.name) === r ? 100 : 1
     const s = (present.get(p.name) === r ? 100 : 0)
       + (p.role === r ? 3 : 0)
       + (p.isSub && p.defaultRole === r ? 4 : 0)
@@ -2481,7 +2494,11 @@ function renderRoster() {
 
     const opggHref = `https://www.op.gg/summoners/na/${encodeURIComponent(p.display||p.name)}-${encodeURIComponent(p.opggTag)}`
     // Only show the op.gg champion history for ACTIVE players — hide it while benched.
-    const opggSection = !isActive ? '' : `
+    // Random (fill) has no fixed account → no tag/load/op.gg row; its pool is learned purely
+    // from recorded games (whatever past fills played), shown when it exists.
+    const opggSection = !isActive ? '' : p.fill ? `
+      <div style="color:var(--gray-l);font-size:8px;margin-top:3px">rotating fill — no op.gg; pool learned from recorded games</div>
+      ${topPool.length ? `<div class="pc-pool">${poolIcons}</div>` : ''}` : `
       <div class="opgg-row">
         <span style="color:var(--gray);font-size:9px">#</span>
         <input class="opgg-tag-input" value="${p.opggTag}" title="Tag line"
@@ -2529,7 +2546,12 @@ function captureToGame(d) {
     const rp = roster.find(p => fold(p.display || p.name) === fold(names[i]))
     const cid = NAME_ID[picks[i]]
     if (cid) {
-      const key = rp ? rp.name : String(names[i]).toLowerCase()
+      // TEAM-mode games: an our-side name that matches NO roster account is the rotating
+      // Random (fill) 5th — record their pick under the single 'random' slot so fill stats
+      // aggregate across whoever the random happens to be that night.
+      const key = rp ? rp.name
+        : (d.mode === 'ranked5' || d.mode === 'flex') ? 'random'
+        : String(names[i]).toLowerCase()
       pk[key] = cid
       // The role this player played THIS game, from the draft's slot order (top→jng→mid→adc→sup)
       // — so flexing players (Kyle mid one game, support the next) bucket per game, not by their
@@ -2621,11 +2643,14 @@ function renderTracker(el) {
   } else {                                          // ranked5: match the Stats tab (Cowork op.gg per-position)
     const sr = statsRecords(modeKey())
     const norm = k => String(k).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
-    let any = false
-    for (const p of roster) { const r = sr[norm(p.name)]; if (r && r.games) { pRec[p.name] = r; any = true } }
-    if (!any) for (const g of games) for (const k in (g.picks || {})) {   // stats not loaded yet → store
-      const r = pRec[k] = pRec[k] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++
+    for (const p of roster) { const r = sr[norm(p.name)]; if (r && r.games) pRec[p.name] = r }
+    // Anyone Cowork's op.gg stats can't cover — notably Random (fill), who has no fixed
+    // account — gets their record from the store. Also the full fallback pre-stats-load.
+    const fromStore = {}
+    for (const g of games) for (const k in (g.picks || {})) {
+      const r = fromStore[k] = fromStore[k] || { games: 0, wins: 0 }; r.games++; if (g.win) r.wins++
     }
+    for (const k in fromStore) if (!pRec[k]) pRec[k] = fromStore[k]
   }
   // The MonkeyDAdam tab tracks ONLY Adam — cards are PER GAME MODE (Solo/Duo, ARAM, Arena,
   // Normal, partial Flex …), each with its own W/L, and match-history rows say the game type.

@@ -149,8 +149,10 @@ function parseSession(s) {
   const queueId = s.queueId || null;
   // Full-roster check (same as the capture path): 5 of our accounts on our team → flex/ranked5
   // buckets; anything else is Adam's solo/partial/other-mode game → the MonkeyDAdam tab.
+  // Ranked 5's queues (710 + 700 Clash) run 4 core + ONE rotating random per Adam — 4-of-5
+  // still counts as the team (the tool records the stranger under its 'random' fill slot).
   const alliesLive = (s.myTeam || []).map(c => foldName(c.gameName || c.summonerName || '')).filter(Boolean);
-  const liveFull = (s.myTeam || []).length >= 5 && alliesLive.filter(n => ROSTER_NAMES.has(n)).length >= 5;
+  const liveFull = (s.myTeam || []).length >= 5 && alliesLive.filter(n => ROSTER_NAMES.has(n)).length >= rosterNeed(queueId);
   return { active: true, ourSide, myRole: me ? (POS2ROLE[me.assignedPosition] || null) : null, teams,
     queueId, mode: bucketMode(queueId, liveFull), fullRoster: liveFull,   // 'flex' | 'ranked5' | 'adam'
     phase: (s.timer && s.timer.phase) || '',
@@ -201,6 +203,9 @@ function resolveMode(queueId) { return QUEUE_MODE[queueId] || null; }
 // Which tab/bucket a game belongs to: Ranked 5's (710) and FULL-roster Flex keep their modes;
 // EVERYTHING else on this client (solo/duo, partial-stack flex, normals, ARAM, events, customs)
 // is 'adam' — the MonkeyDAdam tab tracks Adam across all non-full-team games.
+// How many CORE roster accounts make a team game in this queue: Ranked 5's (710) and Clash
+// (700) run 4 core + one rotating random (per Adam 7/18); flex needs the full 5.
+function rosterNeed(queueId) { return (queueId === 710 || queueId === 700) ? 4 : 5; }
 function bucketMode(queueId, fullRoster) {
   const m = resolveMode(queueId);
   // Partial-stack scrims (q710 without 5 roster accounts — e.g. 3 roster + 2 friends) are
@@ -290,10 +295,10 @@ function snapshotDraft(s) {
     }
   });
   fill(s.myTeam, true); fill(s.theirTeam, false);
-  // FULL-ROSTER check: are all 5 of our team roster accounts? (LP Fisherman subbing in
-  // still counts.) If 1+ random, we won't save it to the learning history.
+  // FULL-ROSTER check: enough of our team are roster accounts? (LP Fisherman subbing in still
+  // counts; Ranked 5's/Clash accept 4 core + one rotating random per rosterNeed.)
   const allies = (s.myTeam || []).map(c => foldName(c.gameName || c.summonerName || '')).filter(Boolean);
-  const fullRoster = (s.myTeam || []).length >= 5 && allies.filter(n => ROSTER_NAMES.has(n)).length >= 5;
+  const fullRoster = (s.myTeam || []).length >= 5 && allies.filter(n => ROSTER_NAMES.has(n)).length >= rosterNeed(s.queueId || null);
   // Bans from the action log (reliable) merged with session.bans.* — mapped to champ names.
   const ab = bansFromActions(s, (s.myTeam || []).map(c => c.cellId));
   const banList = (arr) => mergeBans(arr, []).map(nm).filter(Boolean);
@@ -353,7 +358,7 @@ function parseGame(g) {
     sd.bans = (bansByTeam[teamId] || []).map(nm).filter(Boolean);
     return sd;
   };
-  return { ourSide, fullRoster: ourCount >= 5, result: meP.win ? 'win' : 'loss',
+  return { ourSide, fullRoster: ourCount >= rosterNeed(g.queueId), result: meP.win ? 'win' : 'loss',
     queueId: g.queueId, date: new Date(g.gameCreation || Date.now()).toISOString(),
     blue: buildSide(100, ourSide === 'blue'), red: buildSide(200, ourSide === 'red') };
 }
