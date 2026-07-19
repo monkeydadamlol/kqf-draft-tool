@@ -1599,7 +1599,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.filltotal'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.clashspec'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1997,6 +1997,126 @@ function opponentBanBrief() {
     if (targets.length) out.push({ name, targets: targets.slice(0, 3) })
   }
   return out.sort((a, b) => (b.targets[0]?.score || 0) - (a.targets[0]?.score || 0)).slice(0, 5)
+}
+// ══ CLASH DRAFT CONCEPTS (spec 7/18, BBC Clash guide) — ranked5/Clash scoped ══════════════
+// §5c POSITIONAL HATE BANS: per-player "champs I hate facing" (roster input — Adam dictates,
+// stored here once). Non-empty entries surface as phase-2 ban candidates with the player named.
+const HATE_FACING = {
+  thedrunkofrivia: [], teemoboy2011: [], styiebender: [],
+  monkeydadam: [], yoitssam: [], 'lp fisherman': [], 'maul me maybe': [],
+}
+// §5a SIGNATURE-BAN ASSUMPTION: our most-visible signature (highest games on op.gg — what the
+// enemy's scouting sees) should be assumed BANNED in our planning; skeletons must not need it.
+function ourTopSignature() {
+  let best = null
+  for (const p of roster) {
+    if (!p.active || p.adamOnly || p.fill) continue
+    const e = (p.pool || [])[0]
+    if (e && CHAMPS[e.championId] && (!best || (e.games || 0) > best.games))
+      best = { champ: CHAMPS[e.championId].name, id: e.championId, player: (p.display || p.name).split(' ')[0], games: e.games || 0 }
+  }
+  return best && best.games >= 8 ? best : null
+}
+// §5b CLASS-PATTERN BANS: read the scouted pools as a TEAM pattern, not five solo pools.
+// Protect-the-carry (ADC-centric + enchanter enabler) is the one from the video: ban the
+// enabler with the carry and say the predicted fallback.
+function scoutPatterns() {
+  const ench = [], carry = []
+  const ENCH_NAMES = new Set(['Lulu', 'Milio', 'Yuumi', 'Sona', 'Nami', 'Janna', 'Soraka', 'Karma', 'Renata Glasc', 'Seraphine'])
+  for (const [name, pool] of Object.entries(_scout.players)) {
+    for (const e of (pool || []).slice(0, 4)) {
+      const c = CHAMPS[e.championId]; if (!c || (e.games || 0) < 5) continue
+      const a = (conceptOf(e.championId) || {}).archetype || ''
+      if (/enchanter/i.test(a) || ENCH_NAMES.has(c.name)) ench.push({ who: name, champ: c.name, games: e.games })
+      if (c.tags.includes('Marksman') && e.games >= 8) carry.push({ who: name, champ: c.name, games: e.games })
+    }
+  }
+  if (!ench.length || !carry.length) return null
+  ench.sort((a, b) => b.games - a.games); carry.sort((a, b) => b.games - a.games)
+  const fb = ench[1] ? `expect the fallback ${ench[1].champ}` : 'fallback likely an engage support'
+  return `Protect-the-carry pattern: ban the enabler <b>${ench[0].champ}</b> (${esc(ench[0].who)}) alongside <b>${carry[0].champ}</b> (${esc(carry[0].who)}) — ${fb}; answers: dive comp or match with our own enchanter`
+}
+// §2 CLASH BIAS: organized 5s reward draft-around tanks/engage/go-buttons and punish champs
+// that need soloq chaos (comms + vision lapses), hyper-early bullies, ranged tops, split-push
+// win-cons, passive enchanters, and free-scaling hypers. INVERTS in soloq — applied ONLY in
+// ranked5/Clash scoring; the adam tab keeps its existing logic untouched.
+const CLASH_BIAS_NAMES = {
+  'Skarner': .05, "K'Sante": .05, 'Maokai': .03, 'Ornn': .03, 'Sejuani': .03, 'Shen': .03,
+  'Katarina': -.06, 'Pyke': -.05, 'Draven': -.05, 'Kalista': -.05, 'Teemo': -.05,
+  'Fiora': -.04, 'Sona': -.04, 'Kayle': -.04, 'Kassadin': -.04, 'Akshan': -.03, 'Shaco': -.03,
+}
+function clashBiasOf(champId) {
+  const c = CHAMPS[champId]; if (!c) return 0
+  let b = CLASH_BIAS_NAMES[c.name] || 0
+  const cc = conceptOf(champId)
+  if (cc) {
+    if (cc.archetype === 'engage-tank' || cc.engage === 'go-button') b += 0.02
+    if (cc.reliability === 'boom-bust') b -= 0.02
+  }
+  return Math.max(-0.08, Math.min(0.08, b))
+}
+// §1 DRAFT PLAYBOOK: pre-built skeleton drafts keyed to a cornerstone player's comfort picks,
+// with per-slot constraints + a pick-order plan. Purpose = disaster prevention, not perfection
+// ("Ashe+Skarner is structurally unfixable"). Live matching shows which skeletons remain
+// viable and what the next slot needs.
+const PB_NAMES = names => id => names.includes(CHAMPS[id]?.name)
+const PB_IS = {
+  engageSup: id => ENGAGE.has(id) || PB_NAMES(['Thresh', 'Rell', 'Leona', 'Nautilus', 'Alistar', 'Braum', 'Rakan'])(id),
+  hyperADC: PB_NAMES(['Jinx', 'Smolder', 'Sivir', "Kog'Maw", 'Zeri', 'Twitch', 'Aphelios', "Kai'Sa"]),
+  aoeADC: PB_NAMES(['Miss Fortune', 'Jinx', 'Ziggs', 'Seraphine']),
+  zoneMid: id => /control|artillery|zone/i.test((conceptOf(id) || {}).archetype || '') || PB_NAMES(['Lux', 'Xerath', 'Ziggs', 'Vex', 'Veigar', 'Gangplank', 'Galio', 'Morgana', 'Zyra', 'Malzahar', 'Syndra', 'Annie'])(id),
+  diveJg: PB_NAMES(['Elise', 'Jarvan IV', 'Wukong', 'Vi', 'Nocturne', 'Diana', 'Viego']),
+  setupJg: PB_NAMES(['Jarvan IV', 'Wukong', 'Sejuani', 'Elise', 'Ivern', 'Zyra', 'Maokai', 'Amumu', 'Zac']),
+  tankTop: id => (CHAMPS[id]?.tags || []).includes('Tank') || PB_NAMES(['Shen', 'Ornn', 'Maokai', 'Malphite', 'Sion', "K'Sante", 'Zac'])(id),
+  bruiserTop: id => (CHAMPS[id]?.tags || []).includes('Fighter') || PB_NAMES(['Renekton', 'Gwen', 'Illaoi', 'Jayce', 'Gnar', 'Camille'])(id),
+}
+PB_IS.frontTop = id => PB_IS.tankTop(id) || PB_IS.bruiserTop(id)
+const PLAYBOOK = [
+  { name: 'Elise Dive', corner: 'Trey', slots: {
+      jungle: { need: 'dive jungler (Elise/J4/Wukong)', test: PB_IS.diveJg },
+      support: { need: 'engage/setup (Thresh/Rell/Leona)', test: id => PB_IS.engageSup(id) },
+      adc: { need: 'closer hypercarry (Jinx/Smolder)', test: id => PB_IS.hyperADC(id) || PB_IS.aoeADC(id) },
+      mid: { need: 'CC/zone follow-up (Lux/GP)', test: PB_IS.zoneMid },
+      top: { need: 'frontline/bruiser', test: PB_IS.frontTop } },
+    order: 'Elise blind-safe EARLY · engage sup early (teammate-dependent) · Elise can\'t close — the ADC is the late win-con, protect that slot' },
+  { name: 'Front-to-Back', corner: 'Mike', slots: {
+      top: { need: 'engage tank (Shen/Ornn/Maokai)', test: PB_IS.tankTop },
+      adc: { need: 'hypercarry (Jinx/Sivir/Smolder)', test: PB_IS.hyperADC },
+      support: { need: 'peel/engage (Thresh/Braum/Rell)', test: id => PB_IS.engageSup(id) || PEEL.has(id) },
+      mid: { need: 'waveclear/control (Lux/GP/Xerath)', test: PB_IS.zoneMid },
+      jungle: { need: 'setup/front jungler (Sej/J4/Wukong)', test: id => PB_IS.setupJg(id) || PB_IS.tankTop(id) } },
+    order: 'tank top/jg EARLY (blindable, teammate-dependent) · ADC safe any time · mid waits' },
+  { name: 'Wombo AoE', corner: 'Adam', slots: {
+      adc: { need: 'AoE ult carry (MF/Jinx)', test: PB_IS.aoeADC },
+      support: { need: 'hard AoE engage (Rell/Leona/Thresh)', test: id => PB_IS.engageSup(id) },
+      jungle: { need: 'AoE/engage jungler (Wukong/J4/Sej)', test: PB_IS.setupJg },
+      mid: { need: 'zone/AoE mage (Lux/Xerath/GP)', test: PB_IS.zoneMid },
+      top: { need: 'engage/frontline', test: PB_IS.frontTop } },
+    order: 'engage core EARLY (teammate-dependent) · MF LATE — immobile and counterable' },
+  { name: 'Poke & Pick', corner: 'Style', slots: {
+      mid: { need: 'artillery/zone (Xerath/Lux/Ziggs)', test: PB_IS.zoneMid },
+      support: { need: 'catch/hook or poke (Thresh/Zyra)', test: id => PB_NAMES(['Thresh', 'Blitzcrank', 'Morgana', 'Zyra', "Vel'Koz", 'Xerath', 'Bard', 'Neeko'])(id) || POKE.has(id) },
+      adc: { need: 'waveclear/poke ADC (Ziggs/Sivir/MF)', test: PB_NAMES(['Ziggs', 'Sivir', 'Miss Fortune', 'Smolder', 'Jhin', 'Ashe']) },
+      jungle: { need: 'setup jungler (Elise/J4)', test: PB_IS.setupJg },
+      top: { need: 'safe/waveclear or front top', test: id => PB_IS.frontTop(id) || PB_NAMES(['Gangplank', 'Jayce', 'Gnar'])(id) } },
+    order: 'artillery mid is counterable — hold it LATE behind blindable engage · jungle/sup early' },
+]
+// Match the live board against each skeleton: locked our-side picks either satisfy their
+// slot's constraint or kill the skeleton. Returns viability + what each open slot still needs.
+function playbookStatus() {
+  const ourRoles = DS[mySide].roles || [...ALL_ROLES]
+  const locked = {}
+  DS[mySide].picks.forEach((id, i) => { if (id && ourRoles[i]) locked[ourRoles[i]] = id })
+  return PLAYBOOK.map(pb => {
+    let dead = null
+    const needs = []
+    for (const r of ALL_ROLES) {
+      const slot = pb.slots[r]; if (!slot) continue
+      if (locked[r] != null) { if (!slot.test(locked[r]) && !dead) dead = `${CHAMPS[locked[r]]?.name || '?'} breaks ${r.toUpperCase()}` }
+      else needs.push(`${r.toUpperCase()}: ${slot.need}`)
+    }
+    return { name: pb.name, corner: pb.corner, order: pb.order, dead, needs }
+  })
 }
 // Scout the enemy team's named summoners from a live champ-select payload.
 function scoutFromLive(s) {
@@ -4706,9 +4826,17 @@ function getSuggestions() {
       }
       const ccA = isOurs ? conceptOf(c.id) : null
       const conceptAlign = (ccA && ourArchNow && ccA.teamfight === ARCH_TO_TF[ourArchNow]) ? 0.04 : 0
+      // §2 CLASH BIAS — organized-play modifier, ranked5/Clash ONLY (inverts in soloq; the
+      // adam tab keeps its own scoring untouched).
+      const clashB = (isOurs && mainTab === 'ranked5') ? clashBiasOf(c.id) : 0
+      // §3 COMFORT-OVER-COHESION — structural comp-need boosts don't apply to a champ the
+      // role player barely plays: the 60-CS-down first-time Ornn loses more games than the
+      // imperfect comfort pick. (Ranked 5's only; mastery = 3+ pool games or a vouched pref.)
+      const comfortGuard = (isOurs && mainTab === 'ranked5'
+        && !((entry && (entry.games || 0) >= 3) || rolePrefTier(c.id, role) || comfortF > 0)) ? 0.35 : 1
       const score = famScore * W.fam + (m.score * fit) * W.meta + proPk * W.pro
                   + (lane || 0) * wLane + comp * wComp + others * wOthers + syn * wSyn
-                  + laneStrEff * 0.06 + timingFit + timing + flexVal + conceptAlign + (histBonus + rgPair) * 1.25 + archBoost * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) * (enemyNarrow ? 1.3 : 1) + styleBoost + modeBias + itemBoost + dmgBalance + luluAdj + botAdj + pickOrderAdj + comfortF * 0.03 - cByPen - offRolePen - kitPen
+                  + laneStrEff * 0.06 + timingFit + timing + flexVal + conceptAlign + clashB + (histBonus + rgPair) * 1.25 + archBoost * comfortGuard * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) * (enemyNarrow ? 1.3 : 1) + styleBoost + modeBias + itemBoost + dmgBalance * comfortGuard + luluAdj + botAdj + pickOrderAdj + comfortF * 0.03 - cByPen - offRolePen - kitPen
       const sc100 = Math.max(0, Math.round(score * 100))
       // GATED player: in the gated mode (e.g. Shane in Ranked 5's), only suggest champs
       // in their vouched pool for their role — don't propose off-pool picks for them.
@@ -4721,7 +4849,12 @@ function getSuggestions() {
       // Swain is a situational flex — only suggest him when the enemy is melee-heavy
       // (≥4 melee champs), where his pull + drain dominate. Otherwise don't propose him.
       const swainBlocked = isOurs && c.name === 'Swain' && pEnemy.filter(isMelee).length < 4
-      if (!gatedOut && !excludedOut && !swainBlocked) {
+      // §1 NEVER SUGGEST OFF-LIST (clash spec hard rule): Ranked 5's suggestions come ONLY
+      // from the role player's declared pool/prefs — scrolling the client for a novel pick in
+      // draft is the classic disaster. The Random (fill) slot is exempt (their pool is unknown).
+      const offList = isOurs && mainTab === 'ranked5' && rolePlayer && !rolePlayer.fill
+        && !entry && !prefTier(rolePlayer.name, c.id, role)
+      if (!gatedOut && !excludedOut && !swainBlocked && !offList) {
         let reason = generatePickReason(c, player, entry, pAlly, pEnemy, isOurs, laneOpp, role, allyByRole)
         if (dmgNeed) reason = `Your comp has no ${dmgNeed} damage — this adds it (so the enemy can't just stack one resist). ` + (reason || '')
         if (botNote) reason = `${botNote.charAt(0).toUpperCase() + botNote.slice(1)}. ` + (reason || '')
@@ -4735,6 +4868,9 @@ function getSuggestions() {
         if (fn && fn.note) reason = `📈 ${fn.note} ` + (reason || '')
         // CONCEPTS: cite the champ's video win condition.
         if (ccA && ccA.winsBy) reason = (reason ? reason + ' ' : '') + '📖 ' + ccA.winsBy
+        // §2 clash bias, when it moved the needle either way.
+        if (clashB >= 0.03) reason = (reason ? reason + ' ' : '') + '⚔ Organized-play champ — a team drafts around it.'
+        else if (clashB <= -0.03) reason = (reason ? reason + ' ' : '') + '⚔ Weaker vs a coordinated team — less chaos to exploit.'
         const offTag = fit < 0.6 ? ' · off-role' : ''
         const sub = role.toUpperCase() + offTag
         // Blind-safety tag (coach ask): from the live draft state — lane opp revealed = free
@@ -4820,6 +4956,14 @@ function getSuggestions() {
     const struggle = (mainTab === 'ranked5' || mainTab === 'flex') ? struggleBanBoost(c.id) : 0
     // Light roster note: scaling split-pushers give us trouble — small ban nudge, not heavy.
     const splitPush = SPLIT_PUSHERS.has(c.name) ? 0.05 : 0
+    // §5c POSITIONAL HATE BANS (clash spec): a champ a roster player HATES facing is a legit
+    // comfort ban — losing lane morale in a team game costs more than the champ's meta rank.
+    let hateBoost = 0, hateWho = null
+    if (!enemyBanTurn) for (const p of roster) {
+      if (p.active && !p.adamOnly && (HATE_FACING[p.name] || []).includes(c.name)) {
+        hateBoost = 0.12; hateWho = (p.display || p.name).split(' ')[0]; break
+      }
+    }
     // PHASE-2 BAN MODE (coach ask): once our comp is mostly committed (ranked5 second ban
     // phase), the enemy's remaining power is the COUNTERPICK — boost banning champs that beat
     // what our still-open roles intend to play (that role player's comfort pick).
@@ -4839,7 +4983,7 @@ function getSuggestions() {
     // into our AD, assassin into our squishies, splitter into our no-engage…) is a prime ban.
     const exoHits = canBePicked ? exodiaClusters([c.id], ourProfileEx) : []
     const exoBoost = exoHits.length ? 0.14 : 0
-    let banScore = threatToUs * protectW + breakBonus + openBonus + denyCounter + exoBoost
+    let banScore = threatToUs * protectW + breakBonus + openBonus + denyCounter + exoBoost + hateBoost
                  + enemyWants * 0.20 + punishesComfort + scoutBoost * 0.6 + antiComp * 1.8 + struggle + sylasProtect + splitPush
                  + mBest.score * 0.07 + proBan * 0.13 + prScore * 0.04   // WR is a light baseline; counters lead
     // ROLE-AWARE BAN FILTER: if the enemy already filled every role this champ plays,
@@ -4861,6 +5005,7 @@ function getSuggestions() {
     if (struggle > 0) banReason = `Your roster is ${sr.w}-${sr.l} against it — a recurring problem. ` + (banReason || '')
     if (denyNote) { banReason = denyNote + ' ' + (banReason || ''); if (denyCounter >= 0.1) banSub = 'protects your next pick' }
     if (exoHits.length) { banReason = `🃏 Exodia risk: ${exoHits[0].label}. ` + (banReason || ''); if (!scoutNote) banSub = 'would Exodia your comp' }
+    if (hateWho) { banReason = `${hateWho} hates facing it — comfort ban (lane morale is real in a team game). ` + (banReason || ''); if (!scoutNote) banSub = `${hateWho}'s hate-ban` }
     if (scoutNote) banReason = banReason ? scoutNote + ' ' + banReason : scoutNote
     // ENEMY BAN PREDICTION — flip to what THEY would ban to deny US (our comfort/strengths).
     if (enemyBanTurn) {
@@ -5224,6 +5369,15 @@ function renderSuggestions() {
         for (const o of brief)
           html += `<div class="sug-role-hdr" style="font-weight:500">${esc(o.name)}: ${o.targets.map(t => `<b>${CHAMPS[t.id].name}</b> <span class="ec-sub">${t.games}g ${t.wr}%${t.why ? ' — ' + esc(t.why) : ''}</span>`).join(' · ')}</div>`
       }
+      // §5b class-pattern read across the scouted pools (team pattern, not five solo pools).
+      const pat = scoutPatterns()
+      if (pat) html += `<div class="sug-role-hdr" style="color:var(--gold-l)">🧩 ${pat}</div>`
+    }
+    // §5a SIGNATURE-BAN ASSUMPTION: whatever the enemy's scouting sees as our biggest signature,
+    // plan as if it's gone — mirror of our own OTP-hold rule.
+    if (mainTab === 'ranked5' && !sug.enemyBanTurn) {
+      const sig = ourTopSignature()
+      if (sig) html += `<div class="sug-role-hdr" style="color:var(--gold-l)">🎯 Plan as if <b>${sig.champ}</b> (${sig.player}, ${sig.games}g visible) gets banned — it's our most-scoutable signature; don't build the comp to need it</div>`
     }
   }
   else {
@@ -5281,6 +5435,18 @@ function renderSuggestions() {
         if (lastR) notes.push(`🧷 last-pick plan: save <b>${lastR.toUpperCase()}</b> for the full counterpick`)
         html += `<div class="sug-role-hdr">🧭 Pick order: ${seq.map(r => r.toUpperCase()).join(' → ')}${notes.length ? ' · ' + notes.join(' · ') : ''}</div>`
       }
+    }
+  }
+  // §1 DRAFT PLAYBOOK — live skeleton-viability matching (Ranked 5's/Clash). Disaster
+  // prevention: shows which pre-built comp structures the locked picks still allow, what the
+  // next slot needs, and which skeletons are DEAD ("Ashe+Skarner is structurally unfixable").
+  if (mainTab === 'ranked5' && sug.isOurs !== false) {
+    const pbs = playbookStatus()
+    const alive = pbs.filter(s => !s.dead), deadN = pbs.length - alive.length
+    if (DS[mySide].picks.filter(Boolean).length < 5 && (alive.length || deadN)) {
+      html += `<div class="sug-role-hdr" style="font-weight:600">📘 <b>Playbook</b> <span class="ec-sub">${alive.length}/${pbs.length} skeletons alive${deadN ? ` · dead: ${pbs.filter(s => s.dead).map(s => s.name).join(', ')}` : ''}</span></div>`
+      for (const s of alive.slice(0, 2))
+        html += `<div class="sug-role-hdr" style="font-weight:500" title="${esc(s.order)}">▸ ${s.name} <span class="ec-sub">(${s.corner}'s)</span>${s.needs.length ? ` — next: <span class="ec-sub">${esc(s.needs.slice(0, 2).join(' · '))}</span>` : ' — <b>complete</b>'}</div>`
     }
   }
   items.forEach((s,i) => {
@@ -5449,6 +5615,16 @@ function exportGamePlan() {
     const cc = conceptOf(id)
     if (cc && cc.winsBy) L.push(`${nameOf(id)}: ${cc.winsBy}`)
   }
+  // §6 clash-spec additions: threat count, which skeleton got executed, pre-game checklist,
+  // and the video's mindset line for the team.
+  const thrN = DS[us].picks.filter(Boolean).filter(id => damageThreat(id) >= 0.55).length
+  L.push(`THREATS: ${thrN} damage threat${thrN !== 1 ? 's' : ''}${thrN < 2 ? ' ⚠ single-threat comp — they kill that champ, they win; peel everything for them' : ' — spread focus, harder to shut down'}`)
+  if (mainTab === 'ranked5') {
+    const done = playbookStatus().find(s => !s.dead && !s.needs.length)
+    if (done) L.push(`SKELETON: ${done.name} executed (${done.corner}'s) — ${done.order}`)
+  }
+  L.push('CHECK: runes ✓ · summoner spells ✓ · recording on ✓')
+  L.push("MINDSET: play your solo-queue level — don't overcoordinate into mechanical misplays; the best teammate is the best player; don't be a pushover with your tempo")
   const txt = L.join('\n')
   const done = ok => { const b = document.getElementById('gameplan-btn'); if (b) { b.textContent = ok ? '✓ copied' : '🗒 Plan'; setTimeout(() => { b.textContent = '🗒 Plan' }, 2500) } }
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => done(true)).catch(() => { prompt('Copy the plan:', txt); done(false) })
@@ -5920,8 +6096,16 @@ function renderComp() {
     // COACH FLAGS (video spec): TOTAL damage + engage-count sanity replace the AD/AP-mix nag.
     if (p.n >= 4) {
       if ((p.threats || 0) <= 1) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Low total damage</div><div class="wc-item">Only ${p.threats || 0} real damage threat${(p.threats || 0) === 1 ? '' : 's'} — you can't kill a frontline. Make the remaining pick${p.n === 4 ? '' : 's'} a damage carry.</div></div>`
-      if ((p.engage || 0) === 0 && (p.cc || 0) < 2) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ No engage</div><div class="wc-item">Nobody starts a fight and nobody locks a target — you'll be reacting all game. Add an initiator or hard CC.</div></div>`
+      if ((p.engage || 0) === 0 && (p.cc || 0) < 2) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ No engage</div><div class="wc-item">Nobody starts a fight and nobody locks a target — you'll be reacting all game. Add an initiator or hard CC.${mainTab === 'ranked5' ? ' <span style="color:var(--gray-l)">Comfort &gt; cohesion: if the only fix is a first-time tank, take the comfort pick and adapt with macro instead — "comp imperfect, comfort priority."</span>' : ''}</div></div>`
       if ((p.engage || 0) >= 3) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E8B465">⚠ Triple engage</div><div class="wc-item">${p.engage} initiators is redundant — who follows up with damage? Convert the next slot to a carry.</div></div>`
+      // §4 MULTI-THREAT distribution (clash spec): complements the damage-COUNT flag above —
+      // a topside (top/jg/mid) that's all supportive means every threat lives bot lane.
+      if (mainTab === 'ranked5') {
+        const ourRoles9 = DS[mySide].roles || [...ALL_ROLES]
+        const topside = ['top', 'jungle', 'mid'].map(r => { const i = ourRoles9.indexOf(r); return i >= 0 ? DS[mySide].picks[i] : null }).filter(Boolean)
+        if (topside.length === 3 && topside.every(id => damageThreat(id) < 0.45))
+          html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Triple-supportive topside</div><div class="wc-item">Top, jungle AND mid are all utility — every damage threat lives bot lane. One lost 2v2 and there's no plan B; convert a topside slot to a real threat.</div></div>`
+      }
     }
     // 🃏 EXODIA alert — their comp is all-in on one plan; name the piece that breaks it.
     const nrw = compNarrowness(e)
