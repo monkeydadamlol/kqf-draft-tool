@@ -424,6 +424,13 @@ async function main() {
     const POSORD = { TOP: 0, JUNGLE: 1, MIDDLE: 2, BOTTOM: 3, UTILITY: 4 };
     const DRAFTS = path.resolve(__dirname, '..', 'live-drafts.json');
     const drafts = JSON.parse(fs.readFileSync(DRAFTS, 'utf8'));
+    // ddragon key → display name (participants' championName is the INTERNAL name — "MonkeyKing").
+    let keyToNameE = {};
+    try {
+      const vs = await getJSON('https://ddragon.leagueoflegends.com/api/versions.json');
+      const cd = await getJSON(`https://ddragon.leagueoflegends.com/cdn/${vs[0]}/data/en_US/champion.json`);
+      for (const k in cd.data) keyToNameE[cd.data[k].key] = cd.data[k].name;
+    } catch {}
     let enriched = 0;
     for (const d of drafts) {
       if (d.mode !== 'flex' && d.mode !== 'ranked5') continue;
@@ -436,10 +443,22 @@ async function main() {
       const es = (d.ourSide || 'blue') === 'blue' ? 'red' : 'blue';
       // (a) enemy names, role-ordered (top→jng→mid→adc→sup)
       const eSide = d[es] = d[es] || { picks: [], bans: [], names: [] };
+      const foes = md.info.participants.filter(p => p.teamId !== ourTeamId && p.teamPosition)
+        .sort((a, b) => (POSORD[a.teamPosition] ?? 9) - (POSORD[b.teamPosition] ?? 9));
       if (!(eSide.names || []).some(Boolean)) {
-        const foes = md.info.participants.filter(p => p.teamId !== ourTeamId && p.teamPosition)
-          .sort((a, b) => (POSORD[a.teamPosition] ?? 9) - (POSORD[b.teamPosition] ?? 9));
         if (foes.length === 5) { eSide.names = foes.map(p => (p.riotIdGameName || '') + (p.riotIdTagline ? '#' + p.riotIdTagline : '')); dirty = true; }
+      }
+      // (a2) enemy picks role-ordered + VERIFIED from teamPosition (post-game ground truth).
+      // Live captures hold enemy picks in pick order with guessed roles — every past role
+      // mix-up (Xerath "top", Jhin "bot") needed a manual fix. match-v5 knows the real seats,
+      // so auto-verify any entry that hasn't been hand-verified already (rv stays authoritative).
+      if (!d.enemyRolesVerified && foes.length === 5) {
+        const picks5 = foes.map(p => keyToNameE[String(p.championId)] || p.championName);
+        if (picks5.every(Boolean)) {
+          eSide.picks = picks5;
+          eSide.roles = ['top', 'jungle', 'mid', 'adc', 'support'];
+          d.enemyRolesVerified = true; dirty = true;
+        }
       }
       // (b) per-game macro — re-derive while ANY macro piece is still missing (gd14/laneGd14/
       // patch got filled by DIFFERENT passes historically, and a guard that only checked two of

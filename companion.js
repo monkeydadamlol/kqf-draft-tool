@@ -181,6 +181,14 @@ async function champSelect() {
     try { const gf = await lcuGet(a, '/lol-gameflow/v1/phase'); if (gf && gf !== '404') gamePhase = String(gf); } catch {}
     const s = await lcuGet(a, '/lol-champ-select/v1/session');
     if (s === '404' || !s) return { active: false, reason: gamePhase ? ('phase: ' + gamePhase) : 'not in champ select', gamePhase, me: meName };
+    // The champ-select session doesn't reliably carry queueId — pull it from the gameflow
+    // session (same source watchTick uses) so rosterNeed/bucketMode see the real queue
+    // (matters for the 4-core+random Ranked 5's/Clash check).
+    if (!s.queueId) try {
+      const gs = await lcuGet(a, '/lol-gameflow/v1/session');
+      const q = gs && gs !== '404' && gs.gameData && gs.gameData.queue && gs.gameData.queue.id;
+      if (q) s.queueId = q;
+    } catch {}
     const parsed = parseSession(s); parsed.gamePhase = gamePhase || 'ChampSelect'; parsed.me = meName;
     return parsed;
   } catch (e) { return { active: false, reason: String(e.message || e) }; }
@@ -289,9 +297,11 @@ function snapshotDraft(s) {
     if (slot >= 0 && c.championId) {
       side[sd].picks[slot] = nm(c.championId);
       side[sd].roles[slot] = POS2ROLE[c.assignedPosition] || side[sd].roles[slot];
-      // Record WHO played it on our team (summoner gameName) so the tool can learn each
-      // player's pool from real games and add picked champs to their pool.
-      if (isOurTeam) side[sd].names[slot] = c.gameName || c.summonerName || '';
+      // Record WHO played it (summoner gameName) — our team always (per-player learning), and
+      // the ENEMY side too whenever the client exposes names (Clash/customs do; ranked hides
+      // them → stays ''). Was our-team-only, which shipped Clash game 5604271653 with empty
+      // enemy names despite them being visible in champ select (Cowork bug flag 7/19).
+      side[sd].names[slot] = c.gameName || c.summonerName || '';
     }
   });
   fill(s.myTeam, true); fill(s.theirTeam, false);
@@ -428,6 +438,7 @@ async function watchTick() {
       const cs = await lcuGet(a, '/lol-champ-select/v1/session');
       if (cs && cs !== '404') {
         const queueId = (sess.gameData && sess.gameData.queue && sess.gameData.queue.id) || null;
+        cs.queueId = cs.queueId || queueId;   // snapshotDraft's rosterNeed check needs the queue
         watch.pending = { gameId: null, queueId, date: new Date().toISOString(), ...snapshotDraft(cs) };
         // Diagnostic dump (local only, gitignored): the raw ban/action structure of the live
         // session, so we can pin where Ranked 5's stores bans. Keeps the latest tick per queue.
