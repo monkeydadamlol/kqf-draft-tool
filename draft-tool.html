@@ -1599,7 +1599,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.fill'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-18.filltotal'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2679,7 +2679,7 @@ function renderTracker(el) {
     const losses = r.games - r.wins, wr = r.games ? Math.round(r.wins / r.games * 100) : 0
     return `<div class="track-card ${p.active ? '' : 'out'}">
       <div class="track-name" title="${p.display || p.name}">${p.display || p.name}</div>
-      <div class="track-role">${ROLE_LABELS[p.role] || p.role}</div>
+      <div class="track-role">${p.fill ? 'total · any role' : ROLE_LABELS[p.role] || p.role}</div>
       <div class="track-rec"><b>${r.wins}-${losses}</b> <span class="${wrCls(wr)}">${r.games ? wr + '%' : '—'}</span></div>
       <div class="track-sub">${r.games} game${r.games !== 1 ? 's' : ''}</div>
     </div>`
@@ -3058,6 +3058,13 @@ function renderStatsTab(el) {
   const c = v => (v == null || v === '') ? '<span class="st-pend">—</span>' : v
   const ROLE_SET = new Set(ALL_ROLES)
   const rows = roster.filter(p => !p.adamOnly).map(p => {   // adam mode renders via renderAdamStats above
+    // Random (fill) is a different human every game — per-position splits are meaningless and
+    // op.gg stats don't exist. One TOTAL row from the store (per Adam): games + W/L, rest "—".
+    if (p.fill) {
+      const rr = rec[p.name] || { g: 0, w: 0 }
+      const wr = rr.g ? Math.round(rr.w / rr.g * 100) : 0
+      return `<tr class="${rr.g ? '' : 'st-empty'}"><td class="st-pl">${p.display || p.name}</td><td>Total</td><td>${rr.g || '—'}</td><td class="${rr.g ? wrCls(wr) : ''}">${rr.g ? wr + '%' : '—'}</td>${STAT_COLS.map(() => '<td><span class="st-pend">—</span></td>').join('')}</tr>`
+    }
     const entry = statOf(p.name)                          // merged remote+local; per-position OR flat
     const posKeys = Object.keys(entry).filter(k => ROLE_SET.has(k))
     const byRole = posKeys.length ? entry : { [p.role]: entry }  // flat stats belong to the player's main role
