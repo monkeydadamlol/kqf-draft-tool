@@ -377,7 +377,10 @@ function parseGame(g) {
 }
 // Safety net: auto-save any completed full-roster game that the live watcher missed (e.g. the
 // companion restarted mid-game) — reconstructed entirely from match history, bans included.
-async function reconcileMatchHistory(a) {
+// healOnlyAll: never ADD games from client history — only fill gaps in entries we already have
+// (enemy names, verified roles, bans, results). That's the mode we schedule, because "what gets
+// recorded" is deliberately owned by the live captures; this pass only completes those records.
+async function reconcileMatchHistory(a, healOnlyAll = false) {
   try {
     if (!myPuuid) { const me = await lcuGet(a, '/lol-summoner/v1/current-summoner'); if (me && me !== '404') myPuuid = me.puuid; }
     if (!myPuuid) return 0;
@@ -385,7 +388,7 @@ async function reconcileMatchHistory(a) {
     // already have (enemy names, bans, results) without re-adding old games that were
     // deliberately cleaned server-side. Needed because a game can sit unhealed for days when
     // match-v5 won't serve it — the client's own history is then the only source.
-    const PAGES = [[0, 19, false], [20, 59, true]];
+    const PAGES = [[0, 19, healOnlyAll], [20, 59, true]];
     const games = [];
     for (const [beg, end, healOnly] of PAGES) {
       const mh = await lcuGet(a, `/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=${beg}&endIndex=${end}`);
@@ -771,8 +774,12 @@ http.createServer(async (req, res) => {
   for (const d of loadDrafts()) if (d.gameId) watch.savedIds.add(d.gameId);   // don't re-save known games
   await loadChampNames();
   setInterval(watchTick, 3000);   // capture champ select → game → result (LIVE only)
-  // NOTE: client match-history reconcile is intentionally DISABLED — tracking is a running update
-  // from live captures as games are played; op.gg is used to verify/fill stats. (reconcileMatchHistory
-  // is kept in the file but not scheduled.)
-  console.log('Live draft auto-capture armed.');
+  // WHICH games get recorded stays owned by the live captures (client history never ADDS games —
+  // that's the long-standing rule). But COMPLETING those records is scheduled: every minute the
+  // client is up, fill any missing enemy names / verified roles / bans / results from the client's
+  // own match history, 60 games deep. Without this, a game match-v5 refuses to serve (Clash
+  // 5604271653) had no heal path at all — the code existed but was never scheduled.
+  const healTick = async () => { const a = lcuAuth(); if (a) await reconcileMatchHistory(a, true); };
+  setInterval(healTick, 60000); healTick();
+  console.log('Live draft auto-capture armed · client heal pass every 60s.');
 });
