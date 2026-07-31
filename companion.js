@@ -358,12 +358,15 @@ function parseGame(g) {
   const bansByTeam = {};
   for (const t of (g.teams || [])) bansByTeam[t.teamId] = (t.bans || []).slice()
     .sort((x, y) => (x.pickTurn || 0) - (y.pickTurn || 0)).map(b => b.championId).filter(c => c > 0);
+  // Names for BOTH sides: post-game the client exposes every summoner, so the enemy side can
+  // be filled here even when champ select hid them (ranked) — this is what heals entries whose
+  // match-v5 fetch fails (Clash ids Riot won't serve).
   const buildSide = (teamId, withNames) => {
     const sd = { picks: [null,null,null,null,null], bans: [], names: ['','','','',''], roles: ['top','jungle','mid','adc','support'] };
     for (const p of parts.filter(x => x.teamId === teamId)) {
       let slot = POS_ROLE[p.role];
       if (slot == null || sd.picks[slot]) slot = sd.picks.indexOf(null);
-      if (slot >= 0 && slot < 5) { sd.picks[slot] = nm(p.championId); if (p.role) sd.roles[slot] = p.role; if (withNames) sd.names[slot] = p.name; }
+      if (slot >= 0 && slot < 5) { sd.picks[slot] = nm(p.championId); if (p.role) sd.roles[slot] = p.role; sd.names[slot] = p.name; }
     }
     sd.bans = (bansByTeam[teamId] || []).map(nm).filter(Boolean);
     return sd;
@@ -378,20 +381,36 @@ async function reconcileMatchHistory(a) {
   try {
     if (!myPuuid) { const me = await lcuGet(a, '/lol-summoner/v1/current-summoner'); if (me && me !== '404') myPuuid = me.puuid; }
     if (!myPuuid) return 0;
-    const mh = await lcuGet(a, '/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19');
-    const games = (mh && mh.games && mh.games.games) || [];
+    // Page 1 (last 20) does everything. Deeper pages are HEAL-ONLY: they fill gaps in games we
+    // already have (enemy names, bans, results) without re-adding old games that were
+    // deliberately cleaned server-side. Needed because a game can sit unhealed for days when
+    // match-v5 won't serve it — the client's own history is then the only source.
+    const PAGES = [[0, 19, false], [20, 59, true]];
+    const games = [];
+    for (const [beg, end, healOnly] of PAGES) {
+      const mh = await lcuGet(a, `/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=${beg}&endIndex=${end}`);
+      const gs = (mh && mh !== '404' && mh.games && mh.games.games) || [];
+      for (const g of gs) games.push({ g, healOnly });
+      if (gs.length < (end - beg + 1)) break;   // client history exhausted
+    }
     const drafts = loadDrafts();
     const byId = new Map(drafts.map(d => [d.gameId, d]));
     let changed = 0, dirty = false;
-    for (const g of games) {
+    for (const { g, healOnly } of games) {
       const gid = g.gameId; if (!gid) continue;
       const existing = byId.get(gid);
       if (existing) {
         // Already saved — backfill anything the live capture missed: bans (Ranked 5's hides
-        // them) and the RESULT (companion/PC closed before game end → result stuck at null).
+        // them), the RESULT (companion/PC closed before game end → result stuck at null), and
+        // ENEMY NAMES + verified roles. That last one is the client's job whenever match-v5
+        // can't serve the match at all (observed on Clash game 5604271653: the id 404s in
+        // match-v5 forever, so the Riot enrichment can never heal it — the client can).
+        const es = (existing.ourSide || 'blue') === 'blue' ? 'red' : 'blue';
+        const eSide = existing[es];
         const noBans = !((existing.blue && existing.blue.bans || []).length) && !((existing.red && existing.red.bans || []).length);
         const noResult = existing.result !== 'win' && existing.result !== 'loss';
-        if ((noBans && existing.blue && existing.red) || noResult) {
+        const noEnemyNames = !!eSide && !(eSide.names || []).some(Boolean);
+        if ((noBans && existing.blue && existing.red) || noResult || noEnemyNames) {
           const pg = parseGame(g);
           if (pg && noBans && existing.blue && existing.red && ((pg.blue.bans || []).length || (pg.red.bans || []).length)) {
             existing.blue.bans = pg.blue.bans; existing.red.bans = pg.red.bans; dirty = true; changed++;
@@ -401,9 +420,20 @@ async function reconcileMatchHistory(a) {
             existing.result = pg.result; dirty = true; changed++;
             console.log(`✓ backfilled result for game ${gid}: ${pg.result}`);
           }
+          if (pg && noEnemyNames && (pg[es].names || []).some(Boolean)) {
+            eSide.names = pg[es].names;
+            // Post-game roles come from teamPosition/lane — real seats, not pick order. Only
+            // claim verification when all five enemy picks line up with those seats.
+            if (!existing.enemyRolesVerified && (pg[es].picks || []).every(Boolean)) {
+              eSide.picks = pg[es].picks; eSide.roles = pg[es].roles; existing.enemyRolesVerified = true;
+            }
+            dirty = true; changed++;
+            console.log(`✓ backfilled enemy names${existing.enemyRolesVerified ? ' + verified roles' : ''} for game ${gid} from match history`);
+          }
         }
         watch.savedIds.add(gid); continue;
       }
+      if (healOnly) continue;                                        // deeper pages never ADD games
       if (watch.savedIds.has(gid)) continue;
       if (watch.pending && watch.pending.gameId === gid) continue;   // let the live capture (with pick order) win
       const pg = parseGame(g);

@@ -437,7 +437,10 @@ async function main() {
       if (/^opgg/.test(String(d.gameId))) continue;                  // synthetic backfills have no match data
       const mid = /^[A-Za-z]+\d+_/.test(String(d.gameId)) ? String(d.gameId) : 'NA1_' + strip(d.gameId);
       const md = await getMatch(mid);
-      if (!md || !md.info) continue;
+      // LOUD failure: a team game match-v5 won't serve can never get names/roles/macro, and a
+      // silent `continue` hid exactly that for three refreshes (Clash game 5604271653 — the id
+      // 404s even though a same-day q400 game with the same players pulls fine). Say so.
+      if (!md || !md.info) { console.log(`⚠ enrich: no match data for ${mid} (q${d.queueId || '?'}, ${(d.date || '').slice(0, 10)}) → HTTP ${_lastStatus} — names/roles/macro stay empty`); continue; }
       let dirty = false;
       const ourTeamId = (d.ourSide || 'blue') === 'blue' ? 100 : 200;
       const es = (d.ourSide || 'blue') === 'blue' ? 'red' : 'blue';
