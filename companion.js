@@ -241,6 +241,9 @@ const POS_ROLE = { top: 0, jungle: 1, mid: 2, adc: 3, support: 4 };
 let CHAMP_NAME = {};       // championId -> name (from Data Dragon, loaded at startup)
 let myPuuid = null;
 const watch = { pending: null, savedIds: new Set(), tries: 0 };
+// Periodic passes actually scheduled at startup — printed to the log and exposed on
+// /api/status so "is it running?" is answerable directly instead of inferred from missing output.
+const SCHEDULED = [];
 
 function loadDrafts() { try { return JSON.parse(fs.readFileSync(DRAFTS_FILE, 'utf8')) || []; } catch { return []; } }
 // Fingerprint a game so the SAME match dedupes across sources — a live capture (real Riot gameId)
@@ -604,6 +607,8 @@ http.createServer(async (req, res) => {
     const byMode = drafts.reduce((a, d) => { const m = d.mode || resolveMode(d.queueId) || '?'; a[m] = (a[m] || 0) + 1; return a; }, {});
     return J(res, 200, { ok: true, companion: COMPANION_BUILD, contract: '/COWORK.md',
       recordedGames: drafts.length, gamesByMode: byMode,
+      scheduledPasses: SCHEDULED,   // which periodic passes are actually running (see SCHEDULED)
+      clientUp: !!lcuAuth(),        // heal passes are no-ops while the League client is closed
       statsPlayers: { flex: Object.keys(st.flex || {}).length, ranked5: Object.keys(st.ranked5 || {}).length }, statsUpdated: st.updated || null,
       endpoints: ['GET /api/live-drafts', 'POST /api/add-game', 'GET /api/roster-stats', 'POST /api/set-roster-stats'] });
   }
@@ -773,13 +778,21 @@ http.createServer(async (req, res) => {
   console.log(lcuAuth() ? 'League client detected ✓' : 'League client not detected yet (start it & enter champ select).');
   for (const d of loadDrafts()) if (d.gameId) watch.savedIds.add(d.gameId);   // don't re-save known games
   await loadChampNames();
-  setInterval(watchTick, 3000);   // capture champ select → game → result (LIVE only)
-  // WHICH games get recorded stays owned by the live captures (client history never ADDS games —
-  // that's the long-standing rule). But COMPLETING those records is scheduled: every minute the
-  // client is up, fill any missing enemy names / verified roles / bans / results from the client's
-  // own match history, 60 games deep. Without this, a game match-v5 refuses to serve (Clash
-  // 5604271653) had no heal path at all — the code existed but was never scheduled.
-  const healTick = async () => { const a = lcuAuth(); if (a) await reconcileMatchHistory(a, true); };
-  setInterval(healTick, 60000); healTick();
-  console.log('Live draft auto-capture armed · client heal pass every 60s.');
+  // Every periodic pass registers here, and the registry is what actually schedules it AND what
+  // gets printed at startup + served by /api/status. An unscheduled pass and a silently-failing
+  // one produce identical logs (no output) — that cost us three sync cycles on Clash 5604271653,
+  // where the heal code existed but nothing ever called it. Now "is it running" is readable, not
+  // inferred: if a pass isn't in this list, it isn't running.
+  const PASSES = [
+    { name: 'live-capture', every: 3000, fn: watchTick,
+      does: 'champ select → game → result, auto-saves each draft' },
+    // WHICH games get recorded stays owned by the live captures (client history never ADDS
+    // games — the long-standing rule). This pass only COMPLETES those records.
+    { name: 'client-heal', every: 60000, does: 'fills missing enemy names / verified roles / bans / results from client history, 60 games deep (heal-only, never adds)',
+      fn: async () => { const a = lcuAuth(); if (a) await reconcileMatchHistory(a, true); } },
+  ];
+  SCHEDULED.length = 0;
+  for (const p of PASSES) { setInterval(p.fn, p.every); SCHEDULED.push({ name: p.name, everyMs: p.every, does: p.does }); }
+  await PASSES[1].fn();   // heal immediately too, don't wait a minute
+  console.log('scheduled passes: ' + SCHEDULED.map(p => `${p.name} (every ${p.everyMs / 1000}s)`).join(' · '));
 });
