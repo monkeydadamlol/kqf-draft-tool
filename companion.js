@@ -365,12 +365,18 @@ function parseGame(g) {
   // Names for BOTH sides: post-game the client exposes every summoner, so the enemy side can
   // be filled here even when champ select hid them (ranked) — this is what heals entries whose
   // match-v5 fetch fails (Clash ids Riot won't serve).
+  // The roles array stays the CANONICAL top→jungle→mid→adc→support order and is never
+  // overwritten by a claimed role: post-game LCU data has no teamPosition (verified
+  // 2026-07-31 — only the legacy lane/role fields, which report TWO junglers per team), so a
+  // displaced pick used to stamp its wrong claim onto whatever slot it landed in, producing
+  // vectors like [jungle, jungle, mid, adc, support]. `exact` records whether all five mapped
+  // to distinct canonical slots — only then are these roles trustworthy enough to verify.
   const buildSide = (teamId, withNames) => {
-    const sd = { picks: [null,null,null,null,null], bans: [], names: ['','','','',''], roles: ['top','jungle','mid','adc','support'] };
+    const sd = { picks: [null,null,null,null,null], bans: [], names: ['','','','',''], roles: ['top','jungle','mid','adc','support'], exact: true };
     for (const p of parts.filter(x => x.teamId === teamId)) {
       let slot = POS_ROLE[p.role];
-      if (slot == null || sd.picks[slot]) slot = sd.picks.indexOf(null);
-      if (slot >= 0 && slot < 5) { sd.picks[slot] = nm(p.championId); if (p.role) sd.roles[slot] = p.role; sd.names[slot] = p.name; }
+      if (slot == null || sd.picks[slot]) { slot = sd.picks.indexOf(null); sd.exact = false; }
+      if (slot >= 0 && slot < 5) { sd.picks[slot] = nm(p.championId); sd.names[slot] = p.name; }
     }
     sd.bans = (bansByTeam[teamId] || []).map(nm).filter(Boolean);
     return sd;
@@ -403,6 +409,16 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
     const drafts = loadDrafts();
     const byId = new Map(drafts.map(d => [d.gameId, d]));
     let changed = 0, dirty = false;
+    // Riot STRIPS the match-history LIST payload for Clash and Ranked 5's — those games come
+    // back with a single participant (us), so parseGame sees no teammates or enemies and every
+    // heal silently no-ops. The per-game endpoint is NOT stripped: /games/<id> returns all ten
+    // players. Verified 2026-07-31 on Clash 5604271653 (list: 1 participant; direct: 10 names).
+    // Only fetched when the list copy is short, so it costs one extra call per stripped game.
+    const fullGame = async (g) => {
+      if ((g.participants || []).length >= 10 || !g.gameId) return g;
+      const one = await lcuGet(a, `/lol-match-history/v1/games/${g.gameId}`);
+      return (one && one !== '404' && (one.participants || []).length >= 10) ? one : g;
+    };
     for (const { g, healOnly } of games) {
       const gid = g.gameId; if (!gid) continue;
       const existing = byId.get(gid);
@@ -418,7 +434,7 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
         const noResult = existing.result !== 'win' && existing.result !== 'loss';
         const noEnemyNames = !!eSide && !(eSide.names || []).some(Boolean);
         if ((noBans && existing.blue && existing.red) || noResult || noEnemyNames) {
-          const pg = parseGame(g);
+          const pg = parseGame(await fullGame(g));
           if (pg && noBans && existing.blue && existing.red && ((pg.blue.bans || []).length || (pg.red.bans || []).length)) {
             existing.blue.bans = pg.blue.bans; existing.red.bans = pg.red.bans; dirty = true; changed++;
             console.log(`✓ backfilled bans for game ${gid} from match history`);
@@ -428,14 +444,23 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
             console.log(`✓ backfilled result for game ${gid}: ${pg.result}`);
           }
           if (pg && noEnemyNames && (pg[es].names || []).some(Boolean)) {
-            eSide.names = pg[es].names;
-            // Post-game roles come from teamPosition/lane — real seats, not pick order. Only
-            // claim verification when all five enemy picks line up with those seats.
-            if (!existing.enemyRolesVerified && (pg[es].picks || []).every(Boolean)) {
-              eSide.picks = pg[es].picks; eSide.roles = pg[es].roles; existing.enemyRolesVerified = true;
+            // Align names to the picks ALREADY stored (live-capture pick order) by champion,
+            // rather than pasting the client's slot order over them — otherwise name[i] would
+            // describe a different player than pick[i].
+            const byChamp = {};
+            (pg[es].picks || []).forEach((cn, i) => { if (cn) byChamp[cn] = pg[es].names[i] || ''; });
+            const cur = (eSide.picks || []).filter(Boolean);
+            eSide.names = cur.length === 5 ? cur.map(cn => byChamp[cn] || '') : pg[es].names;
+            // Reorder picks to match the names only when every player mapped to a distinct
+            // seat (pg.exact). The client has no teamPosition, so this is nearly always false
+            // — names heal, roles stay UNVERIFIED for match-v5 (or Adam/Cowork) to settle.
+            // Claiming rv here would hand the tool a wrong role vector as ground truth.
+            let verified = false;
+            if (!existing.enemyRolesVerified && pg[es].exact && (pg[es].picks || []).every(Boolean)) {
+              eSide.picks = pg[es].picks; eSide.roles = pg[es].roles; existing.enemyRolesVerified = true; verified = true;
             }
             dirty = true; changed++;
-            console.log(`✓ backfilled enemy names${existing.enemyRolesVerified ? ' + verified roles' : ''} for game ${gid} from match history`);
+            console.log(`✓ backfilled enemy names${verified ? ' + verified roles' : ' (roles left unverified — client has no teamPosition)'} for game ${gid}`);
           }
         }
         watch.savedIds.add(gid); continue;
@@ -443,7 +468,7 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
       if (healOnly) continue;                                        // deeper pages never ADD games
       if (watch.savedIds.has(gid)) continue;
       if (watch.pending && watch.pending.gameId === gid) continue;   // let the live capture (with pick order) win
-      const pg = parseGame(g);
+      const pg = parseGame(await fullGame(g));
       if (!pg) continue;
       // Riot strips q710 match history to only our own player (no teammates/bans) → parseGame
       // can never see a full roster there, so for RECONCILE we trust the queue and keep q710 as
