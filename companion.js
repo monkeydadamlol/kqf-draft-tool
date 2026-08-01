@@ -212,8 +212,9 @@ function resolveMode(queueId) { return QUEUE_MODE[queueId] || null; }
 // EVERYTHING else on this client (solo/duo, partial-stack flex, normals, ARAM, events, customs)
 // is 'adam' — the MonkeyDAdam tab tracks Adam across all non-full-team games.
 // How many CORE roster accounts make a team game in this queue: Ranked 5's (710) and Clash
-// (700) run 4 core + one rotating random (per Adam 7/18); flex needs the full 5.
-function rosterNeed(queueId) { return (queueId === 710 || queueId === 700) ? 4 : 5; }
+// (700) run with up to TWO rotating randoms (per Adam 7/18, second fill 7/31), so 3 core
+// accounts still count as the team; flex needs the full 5.
+function rosterNeed(queueId) { return (queueId === 710 || queueId === 700) ? 3 : 5; }
 function bucketMode(queueId, fullRoster) {
   const m = resolveMode(queueId);
   // Partial-stack scrims (q710 without 5 roster accounts — e.g. 3 roster + 2 friends) are

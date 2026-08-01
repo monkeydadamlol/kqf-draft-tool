@@ -135,10 +135,11 @@ async function main() {
       if (!ids || ids.length < n) break;   // ran out of history for this player
     }
   }
-  // A match shared by enough players' lists is a full-stack candidate. Threshold is 4 (not 5)
-  // because Ranked 5's/Clash run 4 core + one rotating random (per Adam 7/18) — the real
-  // per-queue check happens below when the match data is in hand. Extra fetches are disk-cached.
-  const candidates = Object.keys(matchCount).filter(id => matchCount[id] >= FULL_ROSTER - 1);
+  // A match shared by enough players' lists is a full-stack candidate. Threshold is 3 (not 5)
+  // because Ranked 5's/Clash run with up to two rotating randoms — the real per-queue check
+  // happens below once the match data is in hand. This widens discovery a lot (any 3 roster
+  // members in a lobby), but matches are disk-cached so it's a one-time fetch cost.
+  const candidates = Object.keys(matchCount).filter(id => matchCount[id] >= FULL_ROSTER - 2);
   console.log('full-stack candidates:', candidates.length);
 
   // bucket builder: mode -> { record:{games,wins}, pools:{key:{champId:{games,wins}}} }
@@ -161,12 +162,12 @@ async function main() {
     const ps = md.info.participants;
     const byTeam = {};
     for (const p of ps) { const k = puuidToKey[p.puuid]; if (k) (byTeam[p.teamId] = byTeam[p.teamId] || []).push(p); }
-    // FULL roster on one team. Ranked 5's/Clash (710/700) accept 4 core + one rotating random
-    // — gated to the fill-player era (same date as the Clash cutover) so no old 4-stack
-    // partial game retroactively joins the team record.
+    // FULL roster on one team. Ranked 5's/Clash (710/700) run with up to TWO rotating randoms,
+    // so 3 core accounts count as the team — gated to the fill-player era (same date as the
+    // Clash cutover) so no old partial stack retroactively joins the team record.
     const needTs = md.info.gameEndTimestamp || md.info.gameCreation || 0;
     const need = (md.info.queueId === RANKED5_QUEUE || md.info.queueId === 700) && needTs >= CLASH_SINCE_MS
-      ? FULL_ROSTER - 1 : FULL_ROSTER;
+      ? FULL_ROSTER - 2 : FULL_ROSTER;
     const team = Object.values(byTeam).find(arr => arr.length >= need);
     if (!team) continue;
     queueTally[md.info.queueId] = (queueTally[md.info.queueId] || 0) + 1;

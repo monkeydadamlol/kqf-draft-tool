@@ -560,10 +560,11 @@ const KQF_ROSTER = [
   { name:'yoitssam',        display:'YoitsSam',        defaultRole:'support', isSub:false, opggTag:'NA1'   },
   { name:'lp fisherman',    display:'LP Fisherman',    defaultRole:'adc',     isSub:true,  opggTag:'NA1'   },
   { name:'maul me maybe',   display:'Maul Me Maybe',   defaultRole:'mid',     isSub:true,  opggTag:'NA1'   },
-  // Rotating 5th for Ranked 5's (per Adam 7/18): a DIFFERENT random/fill human each time, so
-  // there's no op.gg account to pull — stats/picks all record under this one 'random' slot.
-  // 4 core roster + this fill = a full Ranked 5's team (companion counts 4-of-5 for q710/700).
+  // Rotating fills for Ranked 5's (per Adam 7/18, second slot 7/31): a DIFFERENT random human
+  // each time, so there's no op.gg account to pull — stats/picks record under these fill slots.
+  // 3 core roster + 2 fills = a full Ranked 5's team (companion counts 3-of-5 for q710/700).
   { name:'random',          display:'Random (fill)',   defaultRole:'support', isSub:true,  opggTag:'',  fill:true },
+  { name:'random2',         display:'Random 2 (fill)', defaultRole:'top',     isSub:true,  opggTag:'',  fill:true },
   // Adam's off-accounts — MonkeyDAdam tab ONLY (adamOnly hides them from the team tabs/roster).
   { name:'shinytinkaton',   display:'shinytinkaton',   defaultRole:'adc',     isSub:true,  opggTag:'0959', adamOnly:true },
   { name:'auto10deaths',    display:'auto10deaths',    defaultRole:'adc',     isSub:true,  opggTag:'NA1',  adamOnly:true },
@@ -604,6 +605,8 @@ const PLAYER_PREFS = {
                      exclude: ['Katarina', 'Akali', 'Talon', 'Zed', 'Yasuo'], style: 'Kyle — mid/support; mages + engage' },
 }
 const PREF_ROLE_KEYS = ['top', 'jungle', 'mid', 'adc', 'support']
+// Fill slots, in the order unknown lobby members claim them (see captureToGame/syncLobbyRoster).
+const FILL_KEYS = ['random', 'random2']
 // Alt accounts: alias → main, for CHAMPION PREFERENCES ONLY (same human, same comfort picks).
 // Stats, op.gg pools, and roster-game records stay strictly per-account — the alt builds its
 // own history (per Adam). ihatethisgame (IHateThišGame#NA1) is Trey's (teemoboy2011) alt.
@@ -1508,10 +1511,20 @@ function getActiveDraftOrder() {
 // active: whether they're playing this game (flex toggle)
 // Each player's pool comes from their ranked MATCH HISTORY (op.gg), pulled
 // server-side into champ-data.js and refreshed daily. Seed is only a last resort.
+// op.gg serves ONE season-wide dataset per summoner and its game-mode selector is CLIENT-side
+// only — every query param (gameType/game_type/queue/type, incl. its "Classic" option) is
+// ignored server-side, verified 2026-07-31: six variants returned byte-identical payloads. So
+// the raw pool mixes ranked with ARAM/normals/one-offs — Trey's "pool" was 104 champs including
+// Yuumi, Bard and Garen at a single game each. Since the Clash work made "is it in the pool"
+// the gate for what can be suggested, that tail became draftable. A champ counts as part of
+// someone's pool only at POOL_MIN_GAMES+ games, or when the roster has vouched for it.
+const POOL_MIN_GAMES = 3
+const poolVouched = (name, cid) => !!prefTier(name, cid, null) || PREF_ROLE_KEYS.some(r => !!prefTier(name, cid, r))
 function matchHistoryPool(name) {
   const live = window.OPGG_DATA && window.OPGG_DATA.pools && window.OPGG_DATA.pools[name.toLowerCase()]
   const pool = (live && live.length) ? live.map(e => ({ ...e })) : seedPoolFor(name)
-  return filterExcluded(name, pool)
+  const real = pool.filter(e => (e.games || 0) >= POOL_MIN_GAMES || poolVouched(name, e.championId))
+  return filterExcluded(name, real)
 }
 // Per-player pools LEARNED from our REAL games (auto-captured drafts): each roster player →
 // the champs they've actually played for us, with our W/L. Mode-aware (Flex vs Ranked 5's
@@ -1599,7 +1612,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-18.clashspec'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-07-31.nojade'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1719,10 +1732,14 @@ function syncLobbyRoster(s) {
     if (rp) present.set(rp.name, (e.role && ALL_ROLES.includes(e.role)) ? e.role : null)
     else unmatched.push(e)
   }
-  // Ranked 5's runs 4 core + ONE rotating random (per Adam) — the unknown 5th activates the
-  // 'random' fill slot, carrying their client-assigned role when the lobby exposes it.
-  if (s.mode === 'ranked5' && present.size === 4 && unmatched.length === 1 && roster.some(p => p.fill))
-    present.set('random', (unmatched[0].role && ALL_ROLES.includes(unmatched[0].role)) ? unmatched[0].role : null)
+  // Ranked 5's runs core roster + up to TWO rotating randoms (per Adam) — each unknown lobby
+  // member claims the next fill slot, carrying their client-assigned role when it's exposed.
+  if (s.mode === 'ranked5' && unmatched.length && present.size + unmatched.length === 5) {
+    unmatched.slice(0, FILL_KEYS.length).forEach((e, i) => {
+      if (!roster.some(p => p.name === FILL_KEYS[i])) return
+      present.set(FILL_KEYS[i], (e.role && ALL_ROLES.includes(e.role)) ? e.role : null)
+    })
+  }
   if (present.size < 5) return
   const sig = [...present.keys()].sort().join(',') + '|' + [...present.values()].join(',')
   if (sig === _lobbySig) return   // this lobby is already applied — don't fight manual tweaks
@@ -2272,6 +2289,13 @@ async function init() {
     const cr = await fetch(`https://ddragon.leagueoflegends.com/cdn/${v}/data/en_US/champion.json`)
     const raw = await cr.json()
     for (const [key, c] of Object.entries(raw.data)) {
+      // ddragon ships alternate variants of the CLASSIC champion roster (Jade_Sivir,
+      // Jade_Morgana, Jade_MasterYi …) as separate entries with synthetic 60000+ids. They
+      // aren't draftable on the Rift, and because each carries the real champion's NAME they
+      // were overwriting NAME_ID (Sivir → 60015) — splitting every id-keyed record in two and
+      // breaking matching against op.gg pools and Riot match data, which use the real ids.
+      // Real ddragon champion keys never contain an underscore.
+      if (key.includes('_')) continue
       const id = parseInt(c.key)
       CHAMPS[id] = { id, key, name:c.name, tags:c.tags,
         img:`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${id}.png` }
@@ -2658,6 +2682,7 @@ function captureToGame(d) {
   const our = d.ourSide || 'blue'
   const names = (d[our] && d[our].names) || [], picks = (d[our] && d[our].picks) || []
   const pk = {}, rl = {}
+  let fillN = 0                                   // which fill slot the next unknown name takes
   for (let i = 0; i < 5; i++) {
     if (!names[i] || !picks[i]) continue
     // Fold diacritics before comparing — LCU reports exact account names ("IHateThišGame")
@@ -2666,11 +2691,11 @@ function captureToGame(d) {
     const rp = roster.find(p => fold(p.display || p.name) === fold(names[i]))
     const cid = NAME_ID[picks[i]]
     if (cid) {
-      // TEAM-mode games: an our-side name that matches NO roster account is the rotating
-      // Random (fill) 5th — record their pick under the single 'random' slot so fill stats
-      // aggregate across whoever the random happens to be that night.
+      // TEAM-mode games: our-side names matching NO roster account are the rotating fills —
+      // record them under the FILL_KEYS slots (in lobby order) so fill stats aggregate across
+      // whoever the randoms happen to be that night, instead of splintering per stranger.
       const key = rp ? rp.name
-        : (d.mode === 'ranked5' || d.mode === 'flex') ? 'random'
+        : (d.mode === 'ranked5' || d.mode === 'flex') ? (FILL_KEYS[fillN++] || FILL_KEYS[FILL_KEYS.length - 1])
         : String(names[i]).toLowerCase()
       pk[key] = cid
       // The role this player played THIS game, from the draft's slot order (top→jng→mid→adc→sup)
@@ -4134,6 +4159,18 @@ function ingestGames() {
   let s; try { s = JSON.parse(localStorage.getItem(GAMES_KEY)) } catch {}
   s = s || {}; s.flex = s.flex || {}; s.ranked5 = s.ranked5 || {}; s.adam = s.adam || {}
   let changed = false
+  // ONE-TIME HEAL: rows recorded while ddragon's Jade_* variants shadowed the real champions
+  // hold those synthetic ids (99 of 279 stored picks did), so e.g. Adam's Miss Fortune record
+  // was split across id 21 and id 60021. Collapse variant ids onto the real champ — validated
+  // against CHAMPS so a genuine high id is never rewritten.
+  const realId = id => (id >= 60000 && CHAMPS[id - 60000]) ? id - 60000 : id
+  const healIds = arr => { const n = arr.map(realId); return JSON.stringify(n) === JSON.stringify(arr) ? null : n }
+  for (const mode of ['flex', 'ranked5', 'adam']) for (const k in s[mode]) {
+    const g = s[mode][k]
+    for (const nk in (g.picks || {})) { const r = realId(g.picks[nk]); if (r !== g.picks[nk]) { g.picks[nk] = r; changed = true } }
+    for (const e of (g.enemy || [])) { if (e && typeof e === 'object' && e.cid != null) { const r = realId(e.cid); if (r !== e.cid) { e.cid = r; changed = true } } }
+    for (const f of ['bans', 'ebans']) { if (Array.isArray(g[f])) { const n = healIds(g[f]); if (n) { g[f] = n; changed = true } } }
+  }
   // Games come ONLY from live captures (the draft auto-saves when the game completes). No client
   // history pull — it's a running update as games are played; op.gg is used to verify/fill stats.
   // Fingerprint = sorted our-champ-ids + day; collapses the same match arriving under a real Riot
