@@ -245,6 +245,10 @@ const watch = { pending: null, savedIds: new Set(), tries: 0 };
 // Periodic passes actually scheduled at startup — printed to the log and exposed on
 // /api/status so "is it running?" is answerable directly instead of inferred from missing output.
 const SCHEDULED = [];
+// Whether the LCU actually ANSWERED on the last heal tick. A lockfile outlives a crashed or
+// restarting client, so lockfile-presence alone reported clientUp:true while every LCU call
+// failed — which reads as 'the client was up, so the heal had its chance' when it never did.
+let _lcuOk = false;
 
 function loadDrafts() { try { return JSON.parse(fs.readFileSync(DRAFTS_FILE, 'utf8')) || []; } catch { return []; } }
 // Fingerprint a game so the SAME match dedupes across sources — a live capture (real Riot gameId)
@@ -465,7 +469,6 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
         }
         watch.savedIds.add(gid); continue;
       }
-      if (healOnly) continue;                                        // deeper pages never ADD games
       if (watch.savedIds.has(gid)) continue;
       if (watch.pending && watch.pending.gameId === gid) continue;   // let the live capture (with pick order) win
       const pg = parseGame(await fullGame(g));
@@ -476,6 +479,13 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
       // everything else. The LIVE capture (which sees the whole lobby) is the authority for
       // partial-stack scrims and buckets those 'adam' itself — existing entries never re-mode.
       const rMode = pg.queueId === 710 ? 'ranked5' : bucketMode(pg.queueId, pg.fullRoster);
+      // A heal-only pass may still RECOVER a missing TEAM game. Those are exactly what a dead
+      // companion loses — the client went down before game-complete on the 08-15 block’s last
+      // scrim, so the game exists on op.gg and in client history but in no bucket — and they are
+      // unambiguous (real q710/700/full-440 ids, with the complete per-game payload incl. bans).
+      // Adam-bucket adds stay blocked: live captures keep sole ownership there, which is what
+      // the never-add rule was actually protecting.
+      if (healOnly && rMode === 'adam') continue;
       // Adam-bucket = fresh start: never backfill his old games from match history.
       if (rMode === 'adam' && (!pg.date || pg.date < ADAM_SINCE)) { watch.savedIds.add(gid); continue; }
       const isR5 = rMode === 'ranked5';
@@ -634,7 +644,8 @@ http.createServer(async (req, res) => {
     return J(res, 200, { ok: true, companion: COMPANION_BUILD, contract: '/COWORK.md',
       recordedGames: drafts.length, gamesByMode: byMode,
       scheduledPasses: SCHEDULED,   // which periodic passes are actually running (see SCHEDULED)
-      clientUp: !!lcuAuth(),        // heal passes are no-ops while the League client is closed
+      clientUp: _lcuOk,             // LCU ANSWERED on the last heal tick (not merely: a lockfile exists)
+      lockfile: !!lcuAuth(),        // client files present — can be stale after a crash
       statsPlayers: { flex: Object.keys(st.flex || {}).length, ranked5: Object.keys(st.ranked5 || {}).length }, statsUpdated: st.updated || null,
       endpoints: ['GET /api/live-drafts', 'POST /api/add-game', 'GET /api/roster-stats', 'POST /api/set-roster-stats'] });
   }
@@ -815,7 +826,13 @@ http.createServer(async (req, res) => {
     // WHICH games get recorded stays owned by the live captures (client history never ADDS
     // games — the long-standing rule). This pass only COMPLETES those records.
     { name: 'client-heal', every: 60000, does: 'fills missing enemy names / verified roles / bans / results from client history, 60 games deep (heal-only, never adds)',
-      fn: async () => { const a = lcuAuth(); if (a) await reconcileMatchHistory(a, true); } },
+      fn: async () => {
+        const a = lcuAuth();
+        if (!a) { _lcuOk = false; return; }
+        try { const me = await lcuGet(a, '/lol-summoner/v1/current-summoner'); _lcuOk = !!(me && me !== '404'); }
+        catch { _lcuOk = false; }
+        if (_lcuOk) await reconcileMatchHistory(a, true);
+      } },
   ];
   SCHEDULED.length = 0;
   for (const p of PASSES) { setInterval(p.fn, p.every); SCHEDULED.push({ name: p.name, everyMs: p.every, does: p.does }); }

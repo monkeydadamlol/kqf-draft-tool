@@ -351,6 +351,59 @@ async function main() {
     } catch (e) { console.log('adam heal skipped:', e.message); }
   }
 
+  // ── TEAM-GAME RECOVERY: a full-roster flex/ranked5 match Riot knows about that never
+  // reached live-drafts.json — the companion or PC died before game-complete (Cowork caught
+  // exactly this on the 08-15 block's last scrim). Without it the game counts in the Riot
+  // record/stats while the tracker and match history never show it, so the two disagree
+  // forever. match-v5 is the right source: it carries picks, BANS, real teamPosition roles and
+  // both sides' names, so a recovered entry is verified-quality — unlike an op.gg backfill (no
+  // bans) or a client heal (no teamPosition).
+  if (fullTeamIds.size) try {
+    const DRAFTS = path.resolve(__dirname, '..', 'live-drafts.json');
+    const drafts = JSON.parse(fs.readFileSync(DRAFTS, 'utf8'));
+    const known = new Set(drafts.map(d => String(d.gameId).replace(/^[A-Za-z]+d+_/, '')));
+    const kn = {};
+    try {
+      const vs = await getJSON('https://ddragon.leagueoflegends.com/api/versions.json');
+      const cd = await getJSON('https://ddragon.leagueoflegends.com/cdn/' + vs[0] + '/data/en_US/champion.json');
+      for (const k in cd.data) kn[cd.data[k].key] = cd.data[k].name;
+    } catch {}
+    const cname = p => kn[String(p.championId)] || p.championName || null;
+    const ORD = { TOP: 0, JUNGLE: 1, MIDDLE: 2, BOTTOM: 3, UTILITY: 4 };
+    let recovered = 0;
+    for (const id of fullTeamIds) {
+      const num = String(id).replace(/^[A-Za-z]+d+_/, '');
+      if (known.has(num)) continue;
+      const md = await getMatch(id);
+      if (!md || !md.info) continue;
+      const ps = md.info.participants || [];
+      const ourTeamId = (ps.find(p => puuidToKey[p.puuid]) || {}).teamId;
+      if (!ourTeamId) continue;
+      const sideOf = teamId => {
+        const five = ps.filter(p => p.teamId === teamId).sort((a, b) => (ORD[a.teamPosition] ?? 9) - (ORD[b.teamPosition] ?? 9));
+        if (five.length !== 5 || five.some(p => ORD[p.teamPosition] == null)) return null;   // no reliable seats -> skip
+        const bans = ((md.info.teams || []).find(t => t.teamId === teamId) || {}).bans || [];
+        return { picks: five.map(cname), roles: ['top', 'jungle', 'mid', 'adc', 'support'],
+          names: five.map(p => p.riotIdGameName || p.summonerName || ''),
+          bans: bans.slice().sort((a, b) => (a.pickTurn || 0) - (b.pickTurn || 0)).map(b => kn[String(b.championId)]).filter(Boolean) };
+      };
+      const ours = sideOf(ourTeamId), theirs = sideOf(ourTeamId === 100 ? 200 : 100);
+      if (!ours || !theirs || ours.picks.some(x => !x)) continue;
+      const mode = modeFor(md.info.queueId, md.info.gameEndTimestamp || md.info.gameCreation || 0);
+      if (mode !== 'flex' && mode !== 'ranked5') continue;
+      const ourSide = ourTeamId === 100 ? 'blue' : 'red';
+      drafts.unshift({ gameId: Number(num) || num, date: new Date(md.info.gameCreation || Date.now()).toISOString(),
+        queueId: md.info.queueId, mode, ourSide, result: ps.find(p => p.teamId === ourTeamId).win ? 'win' : 'loss',
+        blue: ourSide === 'blue' ? ours : theirs, red: ourSide === 'blue' ? theirs : ours,
+        enemyRolesVerified: true, live: false,
+        notes: 'Recovered from Riot match-v5 (live capture missed this game)' });
+      known.add(num); recovered++;
+      console.log('✓ recovered missed ' + mode + ' game ' + num + ' from match-v5');
+    }
+    if (recovered) fs.writeFileSync(DRAFTS, JSON.stringify(drafts, null, 2));
+    console.log('team recovery: ' + recovered + ' missed team game(s) added to live-drafts.json');
+  } catch (e) { console.log('team recovery skipped:', e.message); }
+
   const payload = {
     generated: new Date().toISOString(),
     flex: shape(bucket('flex')),
