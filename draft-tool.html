@@ -431,6 +431,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
     <div class="main-tab active" onclick="switchMainTab('flex')">Flex Queue</div>
     <div class="main-tab" onclick="switchMainTab('ranked5')">Ranked 5's</div>
     <div class="main-tab" onclick="switchMainTab('adam')" title="Adam's games without the full team — solo/duo, partial-stack flex, normals, ARAM. Tracks only MonkeyDAdam.">MonkeyDAdam</div>
+    <div class="main-tab" onclick="switchMainTab('soloq')" title="Ranked Solo/Duo only — your games plus whoever you duo with. Same tracker, stats and picks as the other tabs.">Solo Queue</div>
     <div class="main-tab" onclick="switchMainTab('practice')" title="Sandbox — mess around with drafts. Never auto-pulls or affects stats.">Practice</div>
   </div>
   <div class="hdr-actions">
@@ -1435,8 +1436,38 @@ let CHAMPS = {}, CHAMP_LIST = [], TIER_DATA = {}, NAME_ID = {}
 let mainTab = 'flex'   // flex | ranked5 | adam (MonkeyDAdam — Adam's non-full-team games) | practice
 // The store/stats bucket + label for the current tab. 'adam' = any game without the full
 // flex/ranked5 team (solo/duo, partial-stack flex, normals, ARAM) — tracks only MonkeyDAdam.
-function modeKey() { return mainTab === 'ranked5' ? 'ranked5' : mainTab === 'adam' ? 'adam' : 'flex' }
-function modeLabel() { return mainTab === 'ranked5' ? "Ranked 5's" : mainTab === 'adam' ? 'MonkeyDAdam' : 'Flex' }
+function modeKey() { return mainTab === 'ranked5' ? 'ranked5' : isAdamish() ? 'adam' : 'flex' }
+function modeLabel() { return mainTab === 'ranked5' ? "Ranked 5's" : mainTab === 'soloq' ? 'Solo Queue' : mainTab === 'adam' ? 'MonkeyDAdam' : 'Flex' }
+// SOLO QUEUE tab: a VIEW over the adam bucket filtered to ranked Solo/Duo (q420) — same store,
+// no migration, so MonkeyDAdam stays the catch-all it was built to be and solo games show in both.
+const isAdamish = () => mainTab === 'adam' || mainTab === 'soloq'
+const SOLOQ_QUEUE = 420
+// DUO PARTNER detection. Ranked Solo/Duo HIDES ally summoner names in champ select — except
+// your own premade party — so the single non-Adam name a captured q420 game carries IS the duo
+// partner (confirmed across every recorded solo game). Store picks are keyed by that name
+// lowercased and index-aligned with the champs, so their champion comes free. Works
+// retroactively on games already recorded; nothing extra to capture, nothing to migrate.
+function duoKeyOf(g) { return Object.keys(g.picks || {}).find(k => !ADAM_KEYS.includes(k)) || null }
+let _duoNames = null   // lowercased key -> the name as the client actually spelled it
+function duoDisplay(key) {
+  if (!key) return ''
+  const rp = roster.find(p => p.name === key); if (rp) return rp.display || rp.name
+  if (!_duoNames) {
+    _duoNames = {}
+    for (const d of historyLoad()) { const sd = d[d.ourSide || 'blue'] || {}; for (const n of (sd.names || [])) if (n) _duoNames[n.toLowerCase()] = n }
+  }
+  return _duoNames[key] || key
+}
+// op.gg stats for a duo partner — they have no roster card, so nothing else pulls them.
+let _partnerStats = {}
+function ensurePartnerStats(keys, cb) {
+  const missing = keys.filter(k => _partnerStats[k] === undefined)
+  if (!missing.length) return
+  for (const k of missing) _partnerStats[k] = null            // mark in-flight: fetch once per key
+  Promise.all(missing.map(k => fetch('/api/player-stats?name=' + encodeURIComponent(duoDisplay(k)) + '&tag=NA1', { cache: 'no-store' })
+    .then(r => r.json()).then(d => { if (d && d.ok && d.stats) _partnerStats[k] = d.stats }).catch(() => {})))
+    .then(() => cb && cb())
+}
 let sugTab  = 'picks'
 let roleFilter = ''
 let bansEnabled   = false   // solo/flex only — ranked5 always has bans
@@ -1612,7 +1643,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-07-31.nojade'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-09-08.soloq'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1786,12 +1817,15 @@ function applyLiveDraft(s) {
   // Recognize OUR side FIRST (blue vs red, from the client), THEN switch mode — so our roster
   // names land on the correct side. Without this, names stamp on the old side → the board flips.
   if (s.ourSide && s.ourSide !== mySide) { mySide = s.ourSide; syncSideButtons() }
-  if (s.mode !== mainTab) switchMainTab(s.mode)         // follow the live game's mode (sets the right draft order)
+  // Follow the live game's mode — and route ranked Solo/Duo to its own tab instead of the
+  // MonkeyDAdam catch-all, so the duo partner and solo record are in front of you while drafting.
+  const liveTab = (s.mode === 'adam' && s.queueId === SOLOQ_QUEUE) ? 'soloq' : s.mode
+  if (liveTab !== mainTab) switchMainTab(liveTab)
   _liveQueueId = s.queueId || null                      // which queue we're drafting for (tailors adam-tab suggestions)
   _liveNoDraft = ARAMISH_QUEUES.has(_liveQueueId)       // ARAM/Arena/URF: no bans, team isn't 5
   const ourEntries = ((s.teams && s.teams[mySide]) || {}).picks || []
   _liveTeamSize = _liveNoDraft ? Math.max(1, Math.min(5, ourEntries.length)) : 0
-  if (mainTab === 'adam' && s.myRole && ALL_ROLES.includes(s.myRole)) soloRole = s.myRole   // Adam's live role drives his suggestions
+  if (isAdamish() && s.myRole && ALL_ROLES.includes(s.myRole)) soloRole = s.myRole   // Adam's live role drives his suggestions
   syncLobbyRoster(s)                                    // full flex/ranked5 lobby → auto-swap who's active + their roles
   applyRosterToTeam()                                   // place our roster names/roles on OUR (now correct) side
   for (const side of ['blue', 'red']) {
@@ -1938,7 +1972,7 @@ function syncActiveAccount(name) {
   const accounts = roster.filter(p => p.name === 'monkeydadam' || p.adamOnly)
   if (!accounts.some(p => p.name === f || fold(p.display) === f)) return   // not one of Adam's accounts
   _activeAccount = f
-  if (mainTab === 'adam') renderRoster()
+  if (isAdamish()) renderRoster()
 }
 async function pollLive() {
   try {
@@ -2361,6 +2395,9 @@ function poolCacheSave(name, tag, pool) {
 }
 
 async function loadPlayerPool(idx) {
+  // Fill slots are a different human every game — there is no account to look up, so skip the
+  // op.gg fetch entirely instead of firing a request for "Random (fill)" and logging a CORS error.
+  if ((roster[idx] || {}).fill) return
   const p = roster[idx]
   // Check cache first (unless explicitly refreshing)
   const cached = poolCacheLoad(p.name, p.opggTag)
@@ -2480,7 +2517,7 @@ window.setPlayerTag = setPlayerTag
 function switchMainTab(tab) {
   mainTab = tab
   document.querySelectorAll('.main-tab').forEach((el,i)=>{
-    const tabs = ['flex','ranked5','adam','practice']
+    const tabs = ['flex','ranked5','adam','soloq','practice']
     el.classList.toggle('active', tabs[i]===tab)
   })
   // Practice = isolated sandbox: hide the data/pool view tabs, show the practice toolbar.
@@ -2491,11 +2528,12 @@ function switchMainTab(tab) {
   document.getElementById('side-select')?.classList.toggle('hidden', !isPractice)
   // MonkeyDAdam tab: no enemy-champ / picks&bans tracking — hide those views; its own
   // Picks view (per game mode) shows instead.
-  document.getElementById('pv-enemy')?.classList.toggle('hidden', tab === 'adam')
-  document.getElementById('pv-picksbans')?.classList.toggle('hidden', tab === 'adam')
-  document.getElementById('pv-adampicks')?.classList.toggle('hidden', tab !== 'adam')
-  if (tab === 'adam' && (poolView === 'enemy' || poolView === 'picksbans')) poolView = 'tracker'
-  if (tab !== 'adam' && poolView === 'adampicks') poolView = 'opgg'
+  const adamish = tab === 'adam' || tab === 'soloq'
+  document.getElementById('pv-enemy')?.classList.toggle('hidden', adamish)
+  document.getElementById('pv-picksbans')?.classList.toggle('hidden', adamish)
+  document.getElementById('pv-adampicks')?.classList.toggle('hidden', !adamish)
+  if (adamish && (poolView === 'enemy' || poolView === 'picksbans')) poolView = 'tracker'
+  if (!adamish && poolView === 'adampicks') poolView = 'opgg'
   const strip = document.getElementById('roster-strip')
   if (tab==='solo') {
     strip.classList.remove('visible')
@@ -2588,7 +2626,7 @@ function renderRoster() {
   // after. Keep each card's ORIGINAL roster index for the click handlers.
   // MonkeyDAdam tab: no roster — just Adam's account card.
   const roleOrder = { top: 0, jungle: 1, mid: 2, adc: 3, support: 4 }
-  const ordered = roster.map((p, i) => [p, i]).filter(([p]) => mainTab === 'adam' ? (p.name === 'monkeydadam' || p.adamOnly) : !p.adamOnly).sort((a, b) => {
+  const ordered = roster.map((p, i) => [p, i]).filter(([p]) => isAdamish() ? (p.name === 'monkeydadam' || p.adamOnly) : !p.adamOnly).sort((a, b) => {
     const aw = a[0].active ? 0 : 1, bw = b[0].active ? 0 : 1
     return aw - bw || (roleOrder[a[0].role] ?? 9) - (roleOrder[b[0].role] ?? 9)
   })
@@ -2597,7 +2635,7 @@ function renderRoster() {
     // MonkeyDAdam tab: the toggle mirrors which account is LOGGED INTO THE CLIENT (live-detected
     // via the companion) — the active account lights up automatically. Defaults to the main
     // account until the client reports one. Team tabs keep the normal lineup toggle.
-    const isActive = (mainTab === 'adam' && (p.name === 'monkeydadam' || p.adamOnly))
+    const isActive = (isAdamish() && (p.name === 'monkeydadam' || p.adamOnly))
       ? (_activeAccount ? p.name === _activeAccount : p.name === 'monkeydadam')
       : p.active
 
@@ -2715,6 +2753,7 @@ function modeGames() {
   const s = ingestGames()
   const m = s[modeKey()] || {}
   return Object.entries(m)
+    .filter(([, g]) => mainTab !== 'soloq' || g.q === SOLOQ_QUEUE)   // Solo Queue tab = the q420 slice of the adam bucket
     .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, verdict: g.verdict, picks: g.picks || {}, bans: { our: g.bans || [], their: g.ebans || [] }, enemy: g.enemy || [] }))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
 }
@@ -2799,13 +2838,17 @@ function renderTracker(el) {
   }
   // The MonkeyDAdam tab tracks ONLY Adam — cards are PER GAME MODE (Solo/Duo, ARAM, Arena,
   // Normal, partial Flex …), each with its own W/L, and match-history rows say the game type.
-  const shown = mainTab === 'adam' ? roster.filter(p => p.name === 'monkeydadam' || p.adamOnly) : roster.filter(p => !p.adamOnly)
+  const shown = isAdamish() ? roster.filter(p => p.name === 'monkeydadam' || p.adamOnly) : roster.filter(p => !p.adamOnly)
   let cards
-  if (mainTab === 'adam') {
+  if (isAdamish()) {
     // SPLIT PER ACCOUNT: each card is one account × one game mode, with that account's own W/L.
     const byK = {}
     for (const g of games) {
-      const acct = adamAcctOf(g), l = queueLabel(g.q)
+      // Solo Queue: one card per account x DUO PARTNER (plus one for playing alone), so who you
+      // actually win with is the headline. MonkeyDAdam keeps its per-game-mode cards.
+      const acct = adamAcctOf(g)
+      const dk = mainTab === 'soloq' ? duoKeyOf(g) : null
+      const l = mainTab === 'soloq' ? (dk ? '🤝 ' + duoDisplay(dk) : 'solo — no duo') : queueLabel(g.q)
       const r = byK[acct + '|' + l] = byK[acct + '|' + l] || { acct, lbl: l, games: 0, wins: 0 }
       r.games++; if (g.win) r.wins++
     }
@@ -2835,22 +2878,29 @@ function renderTracker(el) {
   const gamesHtml = games.slice(0, histCap).map(g => {
     // Adam tab: every row says its game type + account. Ranked 5's tab: label games that came
     // from a DIFFERENT queue than the scrim queue (e.g. Clash records here per Adam, tagged).
-    const qChip = mainTab === 'adam' ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>`
+    const _dk = mainTab === 'soloq' ? duoKeyOf(g) : null
+    const qChip = mainTab === 'soloq'
+      ? `<span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>` + (_dk ? `<span class="rg-qtype" title="duo partner this game">🤝 ${esc(duoDisplay(_dk))}</span>` : '')
+      : isAdamish() ? `<span class="rg-qtype">${queueLabel(g.q)}</span><span class="rg-acct">${adamAcctDisp(adamAcctOf(g))}</span>`
       : (mainTab === 'ranked5' && g.q && g.q !== 710) ? `<span class="rg-qtype">${queueLabel(g.q)}</span>` : ''
     // Coach-mode macro chips (Ranked 5's): duration · first blood/tower · objectives · gold@14.
     // Hover the chip for the PER-LANE gold@14 breakdown.
     const m9 = g.macro
     const laneTip = m9 && m9.laneGd14 ? ' · lanes @14: ' + Object.entries(m9.laneGd14).map(([r, v]) => `${ROLE_LABELS[r] || r} ${v >= 0 ? '+' : ''}${(v / 1000).toFixed(1)}k`).join(', ') : ''
     const mChip = mainTab === 'ranked5' && m9 ? `<span class="rg-macro" title="game length · FB=first blood, FT=first tower (ours) · dragons us-them · towers us-them · barons · team gold diff @14min${esc(laneTip)}">⏱${m9.dur}m${m9.fb ? ' · FB' : ''}${m9.ft ? ' · FT' : ''} · 🐉${m9.drag[0]}-${m9.drag[1]} · 🏰${m9.tower[0]}-${m9.tower[1]}${(m9.baron[0] + m9.baron[1]) ? ' · 👹' + m9.baron[0] + '-' + m9.baron[1] : ''}${m9.gd14 != null ? ' · @14 ' + (m9.gd14 >= 0 ? '+' : '') + (m9.gd14 / 1000).toFixed(1) + 'k' : ''}</span>` : ''
-    const champs = shown.filter(p => g.picks[p.name]).map(p => {
+    // Solo Queue rows show YOUR champ and your duo partner's, side by side.
+    const champs = mainTab === 'soloq'
+      ? [adamAcctOf(g), _dk].filter(Boolean).map(k => { const c = CHAMPS[(g.picks || {})[k]]
+          return c ? `<img class="rg-champ" src="${c.img}" title="${esc(duoDisplay(k))}: ${c.name}" alt=""/>` : '' }).join('')
+      : shown.filter(p => g.picks[p.name]).map(p => {
       const c = CHAMPS[g.picks[p.name]]
       return c ? `<img class="rg-champ" src="${c.img}" title="${(p.display || p.name)}: ${c.name}" alt="${c.name}"/>` : ''
     }).join('')
     const d = g.date ? new Date(g.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
     // Our bans, in draft order (match-v5 gives ban order via pickTurn; pick order isn't available).
     // MonkeyDAdam tab: bans aren't tracked — the rows show only result/type/account/champ.
-    const ourBans = mainTab === 'adam' ? [] : (g.bans && g.bans.our) || []
-    const theirBans = mainTab === 'adam' ? [] : (g.bans && g.bans.their) || []
+    const ourBans = isAdamish() ? [] : (g.bans && g.bans.our) || []
+    const theirBans = isAdamish() ? [] : (g.bans && g.bans.their) || []
     const banGroup = (lbl, ids, who) => ids.length
       ? `<span class="rg-bans"><span class="rg-bans-lbl">${lbl}</span>${ids.map((id, i) => { const c = CHAMPS[id]; return c ? `<img class="rg-ban" src="${c.img}" title="${who} ban ${i + 1}: ${c.name}" alt=""/>` : '' }).join('')}</span>`
       : ''
@@ -2858,19 +2908,30 @@ function renderTracker(el) {
     const lcChip = !g.win && g.lossCause ? `<span class="rg-losscause" title="tagged loss cause">${esc(g.lossCause)}</span>`
       // UNTAGGED-LOSS NAG (coach ask): old losses never got the post-game prompt — tag them
       // right here on the row so the loss-cause ledger fills in.
-      : (!g.win && mainTab !== 'adam') ? `<span class="rg-losscause" style="opacity:.85" title="untagged loss — click what cost it">tag: ${['draft', 'early game', 'macro', 'throw'].map(c2 => `<button class="ltb" style="padding:0 4px;font-size:9px" onclick="event.stopPropagation();tagLossFor('${esc(g.id)}','${c2}')">${c2}</button>`).join('')}</span>` : ''
+      : (!g.win && !isAdamish()) ? `<span class="rg-losscause" style="opacity:.85" title="untagged loss — click what cost it">tag: ${['draft', 'early game', 'macro', 'throw'].map(c2 => `<button class="ltb" style="padding:0 4px;font-size:9px" onclick="event.stopPropagation();tagLossFor('${esc(g.id)}','${c2}')">${c2}</button>`).join('')}</span>` : ''
     return `<div class="rg-row"><span class="rg-res ${g.win ? 'w' : 'l'}">${g.win ? 'W' : 'L'}</span><span class="rg-date">${d}</span>${qChip}${lcChip}<span class="rg-champs">${champs}</span>${bansHtml}${mChip}</div>`
   }).join('')
   // MonkeyDAdam tab: the header record is PER GAME MODE (never one combined number).
-  const header = mainTab === 'adam'
+  const header = isAdamish()
     ? (() => {
         const byM = {}
-        for (const g of games) { const l = queueLabel(g.q); const r = byM[l] = byM[l] || { g: 0, w: 0 }; r.g++; if (g.win) r.w++ }
+        // Solo Queue headline: per ACCOUNT, then the duo-vs-alone split — the two numbers that
+        // actually answer "is duoing working for me?".
+        for (const g of games) { const l = mainTab === 'soloq' ? adamAcctDisp(adamAcctOf(g)) : queueLabel(g.q); const r = byM[l] = byM[l] || { g: 0, w: 0 }; r.g++; if (g.win) r.w++ }
+        let duoChips = ''
+        if (mainTab === 'soloq') {
+          const sp = { duo: { g: 0, w: 0 }, alone: { g: 0, w: 0 } }
+          for (const g of games) { const b = duoKeyOf(g) ? sp.duo : sp.alone; b.g++; if (g.win) b.w++ }
+          duoChips = ['duo', 'alone'].filter(k => sp[k].g).map(k => {
+            const r = sp[k], wr = Math.round(r.w / r.g * 100)
+            return `<span class="track-team-lbl" style="margin-left:16px">${k === 'duo' ? '🤝 DUO' : '🧍 ALONE'}</span><span class="track-team-rec">${r.w}-${r.g - r.w}</span><span class="track-team-wr ${wrCls(wr)}">${wr}%</span>`
+          }).join('')
+        }
         const chips = Object.entries(byM).sort((a, b) => b[1].g - a[1].g).map(([l, r]) => {
           const wr = Math.round(r.w / r.g * 100)
           return `<span class="track-team-lbl" style="margin-left:16px">${l}</span><span class="track-team-rec">${r.w}-${r.g - r.w}</span><span class="track-team-wr ${wrCls(wr)}">${wr}%</span>`
         }).join('')
-        return `<div class="track-team"><span class="track-team-lbl">RECORD · MonkeyDAdam</span>${chips || '<span class="track-team-n">no games yet — counts from 7/3 on</span>'}</div>`
+        return `<div class="track-team"><span class="track-team-lbl">RECORD · ${modeLabel()}</span>${chips || '<span class="track-team-n">no games yet — counts from 7/3 on</span>'}${duoChips}</div>`
       })()
     : (() => {
         // Blue/Red side record (coach ask) — from recorded games that know their side.
@@ -2953,7 +3014,7 @@ function renderTracker(el) {
   }
   // Untagged-loss nag (coach ask): losses without a cause tag are unlearnable — surface the
   // count; each untagged row below carries its own inline tag buttons.
-  const untagged = mainTab === 'adam' ? 0 : games.filter(g => !g.win && !g.lossCause).length
+  const untagged = isAdamish() ? 0 : games.filter(g => !g.win && !g.lossCause).length
   const nagHtml = untagged ? `<div class="track-cp" style="color:var(--gold-l)">📋 <b>${untagged} loss${untagged !== 1 ? 'es' : ''} untagged</b> — hit a cause button on the red rows below so the loss ledger teaches the drafter</div>` : ''
   el.innerHTML = `<div class="tracker">
     ${header}
@@ -3112,11 +3173,20 @@ function renderAdamPicksTab(el) {
   const m = ingestGames().adam || {}
   const by = {}   // acct|modeLabel → { cid: { n, w } }
   let games = 0
+  const soloq = mainTab === 'soloq'
   for (const g of Object.values(m)) {
+    if (soloq && g.q !== SOLOQ_QUEUE) continue
     const acct = adamAcctOf(g), cid = (g.picks || {})[acct]
+    // Solo Queue rows are per ACCOUNT (every game is Solo/Duo) plus a row for each duo
+    // partner's champions — the same picks view, extended to who you play with.
+    if (soloq) {
+      const dk = duoKeyOf(g), dcid = dk ? (g.picks || {})[dk] : null
+      if (dcid != null) { const b2 = by[dk + '|🤝 ' + duoDisplay(dk)] = by[dk + '|🤝 ' + duoDisplay(dk)] || {}
+        const r2 = b2[dcid] = b2[dcid] || { n: 0, w: 0 }; r2.n++; if (g.win) r2.w++ }
+    }
     if (cid == null) continue
     games++
-    const key = acct + '|' + queueLabel(g.q)
+    const key = acct + '|' + (soloq ? adamAcctDisp(acct) : queueLabel(g.q))
     const b = by[key] = by[key] || {}
     const r = b[cid] = b[cid] || { n: 0, w: 0 }
     r.n++; if (g.win) r.w++
@@ -3134,10 +3204,11 @@ function renderAdamPicksTab(el) {
   }).map(([key, b]) => {
     const [acct, lbl] = key.split('|')
     const cells = Object.entries(b).sort((x, y) => y[1].n - x[1].n).map(([cid, r]) => cell(+cid, r)).join('')
-    return `<div class="pb-row"><div class="pb-lbl">${lbl}<br><span class="pb-tot">${adamAcctDisp(acct)}</span></div><div class="pb-cells">${cells}</div></div>`
+    const sub = ADAM_KEYS.includes(acct) ? adamAcctDisp(acct) : (mainTab === 'soloq' ? 'duo partner' : acct)
+    return `<div class="pb-row"><div class="pb-lbl">${lbl}<br><span class="pb-tot">${sub}</span></div><div class="pb-cells">${cells}</div></div>`
   }).join('')
   el.innerHTML = `<div class="pb-wrap">
-    <div class="pb-title">PICKS · MonkeyDAdam <span class="ec-sub">per game mode · ${games} game${games !== 1 ? 's' : ''} · fresh start 7/3</span></div>
+    <div class="pb-title">PICKS · ${modeLabel()} <span class="ec-sub">${mainTab === 'soloq' ? 'you + your duo partners' : 'per game mode'} · ${games} game${games !== 1 ? 's' : ''} · fresh start 7/3</span></div>
     ${rows || '<div class="empty-msg">No picks recorded yet — play any game with the companion running and they show up here, split by game mode.</div>'}
   </div>`
 }
@@ -3246,7 +3317,38 @@ function renderStatsTab(el) {
 // Games/W-L come from the recorded store (fresh start 2026-07-03 — no old backfill); the stat
 // columns come from the Riot pull's adam bucket (roster-stats.json adam.monkeydadam, keyed by
 // mode label), same fields as the team tabs.
+// Solo Queue stats: your accounts' Solo/Duo line, then a row per duo partner — their record
+// WITH you from our own games, enriched with their op.gg numbers where op.gg has them.
+function renderSoloqStats(el, m) {
+  const remoteAll = (_coworkStats && _coworkStats.adam) || {}
+  const c = v => (v == null || v === '') ? '<span class="st-pend">—</span>' : v
+  const wrCls = w => w >= 50 ? 'good' : 'bad'
+  const acc = {}, duo = {}
+  for (const g of Object.values(m)) {
+    if (g.q !== SOLOQ_QUEUE) continue
+    const a = adamAcctOf(g); const ra = acc[a] = acc[a] || { games: 0, wins: 0 }; ra.games++; if (g.win) ra.wins++
+    const dk = duoKeyOf(g); if (dk) { const rd = duo[dk] = duo[dk] || { games: 0, wins: 0 }; rd.games++; if (g.win) rd.wins++ }
+  }
+  ensurePartnerStats(Object.keys(duo), () => { if (poolView === 'stats') renderStatsTab(el) })
+  const row = (who, sub, r, st) => {
+    const wr = r.games ? Math.round(r.wins / r.games * 100) : 0
+    return `<tr class="${r.games ? '' : 'st-empty'}"><td class="st-pl">${esc(who)}</td><td>${sub}</td><td>${r.games || '—'}</td>` +
+      `<td class="${r.games ? wrCls(wr) : ''}">${r.games ? wr + '%' : '—'}</td>` +
+      STAT_COLS.map(([k]) => `<td>${c((st || {})[k])}</td>`).join('') + '</tr>'
+  }
+  const rows = ADAM_KEYS.filter(a => acc[a]).map(a => row(adamAcctDisp(a), 'Solo/Duo', acc[a], (remoteAll[a] || {})['Solo/Duo']))
+    .concat(Object.keys(duo).sort((a, b) => duo[b].games - duo[a].games)
+      .map(k => row('🤝 ' + duoDisplay(k), 'duo partner', duo[k], _partnerStats[k]))).join('')
+  el.innerHTML = `<div class="st-wrap">
+    <div class="st-title">📈 Stats · Solo Queue <span class="ec-sub">your accounts + everyone you duo with</span><span class="st-sync" title="Re-pull the latest stats" onclick="syncCoworkStats()">⟳ Sync</span></div>
+    <table class="st-table"><thead><tr><th>Player</th><th>Role</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+    ${rows ? '' : '<div class="empty-msg">No ranked Solo/Duo games recorded yet — play one with the companion running and it counts from now.</div>'}
+    <div class="st-note">Partner rows count games <b>played with you</b>; their KDA columns come from their own op.gg when it resolves (tag assumed NA1). Solo/Duo hides ally names in champ select except your party, which is exactly how the duo is identified.</div>
+  </div>`
+  ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })
+}
 function renderAdamStats(el, m) {
+  if (mainTab === 'soloq') { renderSoloqStats(el, m); return }
   // SPLIT PER ACCOUNT: one row per account × game mode. Store (live-recorded games) drives
   // games/record; the Riot pull's adam bucket (keyed adam[account][modeLabel]) fills the stats.
   const remoteAll = (_coworkStats && _coworkStats.adam) || {}
@@ -3379,7 +3481,7 @@ function applyRosterToTeam() {
   DS[us].names = ALL_ROLES.map(r => {
     const p = roster.find(pp => pp.active && pp.role === r)
     // MonkeyDAdam tab: teammates are randoms — only Adam's name goes on the board.
-    if (mainTab === 'adam') return (p && p.name === 'monkeydadam') ? (p.display || p.name) : ''
+    if (isAdamish()) return (p && p.name === 'monkeydadam') ? (p.display || p.name) : ''
     return p ? (p.display || p.name) : ''
   })
   DS[them].names = Array(5).fill('')
@@ -4460,7 +4562,7 @@ function importData(input) {
 window.exportData = exportData; window.importData = importData
 // Which mode the Draft History modal shows — follows the current main tab (Flex and Ranked 5's
 // histories are SEPARATE; other tabs show everything).
-function historyModalMode() { return mainTab === 'ranked5' ? 'ranked5' : mainTab === 'flex' ? 'flex' : mainTab === 'adam' ? 'adam' : null }
+function historyModalMode() { return mainTab === 'ranked5' ? 'ranked5' : mainTab === 'flex' ? 'flex' : isAdamish() ? 'adam' : null }
 function openHistory() {
   document.getElementById('history-modal').classList.remove('hidden')
   document.getElementById('history-save-panel').classList.add('hidden')
@@ -4597,7 +4699,7 @@ function getSuggestions() {
   // MonkeyDAdam tab: suggestions tailored to the LIVE game's queue.
   // ARAM/Arena/URF (no strategic draft) → rank by win rate blended with Adam's pool comfort.
   // Any draft mode (solo/duo, partial flex, normals) → Adam-focused pool suggestions for his role.
-  if (mainTab === 'adam') {
+  if (isAdamish()) {
     if (ARAMISH_QUEUES.has(_liveQueueId)) return getAramSuggestions(used)
     return getSoloSuggestions(ourPicks, theirPicks, used)
   }
@@ -5143,7 +5245,7 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
     }
     // SOLO LOGIC (coach-video spec, MonkeyDAdam tab): allies are randoms — their synergy and
     // comp fit are NOISE. Score = your mastery + the enemy threat profile + champ strength only.
-    const soloPure = mainTab === 'adam'
+    const soloPure = isAdamish()
     // B3: bracket-parameterized criteria (config: kqf_bracket, default emerald).
     const ccS = soloPure ? conceptOf(c.id) : null
     let bracketAdj = 0
@@ -5325,7 +5427,7 @@ function renderTeam(side) {
   }
   // ARAM/Arena/URF live games have NO ban phase — hide the ban row entirely; and the team
   // isn't 5 players (Arena), so only render as many slots as the lobby actually has.
-  const noDraft = mainTab === 'adam' && _liveNoDraft
+  const noDraft = isAdamish() && _liveNoDraft
   if (bansEnabled && !noDraft) {
     html += '<div class="ban-row">'
     for (let i=0;i<5;i++) {
@@ -6038,7 +6140,7 @@ function renderComp() {
     let html = ''
     // B5 (spec): MonkeyDAdam tab pre-game tag — hard game / good game for HIS champ vs the
     // enemy comp, with the why and the macro adjustment. Expected-hard prevents tilt.
-    if (mainTab === 'adam') {
+    if (isAdamish()) {
       const myChamp = DS[mySide].picks[ALL_ROLES.indexOf(soloRole)] || DS[mySide].picks.find(Boolean)
       if (myChamp && e.n >= 3) {
         const threats = (e.champs || []).filter(c => ['diver', 'assassin'].includes(subclassOf(c.id)) || ENGAGE.has(c.id)).map(c => c.name)

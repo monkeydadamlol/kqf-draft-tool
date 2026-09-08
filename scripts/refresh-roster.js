@@ -74,6 +74,21 @@ async function getMatch(id) {
 // Clash (700) records in the ranked5 bucket per Adam — but only games from Clash night
 // 2026-07-18 onward (the 3 pre-tracking Clash games stay in 'other'; no retroactive backfill).
 const CLASH_SINCE_MS = Date.parse('2026-07-18T00:00:00Z');
+// Riot sometimes ships a participant with an EMPTY teamPosition (seen on 5635494653's enemy
+// support). With four of the five seats known the fifth is forced, so fill it in rather than
+// discarding that game's roles + names entirely, which is what the 5-seat check used to do.
+const SEATS = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'];
+function fillSeats(five) {
+  if (!five || five.length !== 5) return five || [];
+  const known = five.filter(p => SEATS.includes(p.teamPosition));
+  const blank = five.filter(p => !SEATS.includes(p.teamPosition));
+  if (blank.length === 1 && new Set(known.map(p => p.teamPosition)).size === 4) {
+    const used = new Set(known.map(p => p.teamPosition));
+    const missing = SEATS.find(x => !used.has(x));
+    if (missing) blank[0].teamPosition = missing;
+  }
+  return five;
+}
 function modeFor(q, endTs) {
   if (q === FLEX_QUEUE) return 'flex';
   if (q === RANKED5_QUEUE) return 'ranked5';
@@ -361,18 +376,28 @@ async function main() {
   if (fullTeamIds.size) try {
     const DRAFTS = path.resolve(__dirname, '..', 'live-drafts.json');
     const drafts = JSON.parse(fs.readFileSync(DRAFTS, 'utf8'));
-    const known = new Set(drafts.map(d => String(d.gameId).replace(/^[A-Za-z]+d+_/, '')));
+    const known = new Set(drafts.map(d => String(d.gameId).replace(/^[A-Za-z]+\d+_/, '')));
     const kn = {};
     try {
       const vs = await getJSON('https://ddragon.leagueoflegends.com/api/versions.json');
       const cd = await getJSON('https://ddragon.leagueoflegends.com/cdn/' + vs[0] + '/data/en_US/champion.json');
       for (const k in cd.data) kn[cd.data[k].key] = cd.data[k].name;
     } catch {}
+    // GAP-FILL ONLY, never extend the record backwards: recovery is capped at the oldest game
+    // each mode already tracks. Without this it reached back to 2025-10-04 and pulled ~54
+    // pre-tracking flex games in, reversing Adam's 07-09 'no backfill, going forward only' call.
+    const oldest = {};
+    for (const d of drafts) {
+      const m = d.mode; if (m !== 'flex' && m !== 'ranked5') continue;
+      const t = Date.parse(d.date || 0); if (!t) continue;
+      const day = t - (t % 86400000);                       // floor to UTC midnight
+      if (oldest[m] == null || day < oldest[m]) oldest[m] = day;
+    }
     const cname = p => kn[String(p.championId)] || p.championName || null;
     const ORD = { TOP: 0, JUNGLE: 1, MIDDLE: 2, BOTTOM: 3, UTILITY: 4 };
     let recovered = 0;
     for (const id of fullTeamIds) {
-      const num = String(id).replace(/^[A-Za-z]+d+_/, '');
+      const num = String(id).replace(/^[A-Za-z]+\d+_/, '');
       if (known.has(num)) continue;
       const md = await getMatch(id);
       if (!md || !md.info) continue;
@@ -380,7 +405,7 @@ async function main() {
       const ourTeamId = (ps.find(p => puuidToKey[p.puuid]) || {}).teamId;
       if (!ourTeamId) continue;
       const sideOf = teamId => {
-        const five = ps.filter(p => p.teamId === teamId).sort((a, b) => (ORD[a.teamPosition] ?? 9) - (ORD[b.teamPosition] ?? 9));
+        const five = fillSeats(ps.filter(p => p.teamId === teamId)).sort((a, b) => (ORD[a.teamPosition] ?? 9) - (ORD[b.teamPosition] ?? 9));
         if (five.length !== 5 || five.some(p => ORD[p.teamPosition] == null)) return null;   // no reliable seats -> skip
         const bans = ((md.info.teams || []).find(t => t.teamId === teamId) || {}).bans || [];
         return { picks: five.map(cname), roles: ['top', 'jungle', 'mid', 'adc', 'support'],
@@ -391,6 +416,8 @@ async function main() {
       if (!ours || !theirs || ours.picks.some(x => !x)) continue;
       const mode = modeFor(md.info.queueId, md.info.gameEndTimestamp || md.info.gameCreation || 0);
       if (mode !== 'flex' && mode !== 'ranked5') continue;
+      const gts = md.info.gameCreation || 0;
+      if (oldest[mode] != null && gts < oldest[mode]) continue;   // predates tracking for this mode
       const ourSide = ourTeamId === 100 ? 'blue' : 'red';
       drafts.unshift({ gameId: Number(num) || num, date: new Date(md.info.gameCreation || Date.now()).toISOString(),
         queueId: md.info.queueId, mode, ourSide, result: ps.find(p => p.teamId === ourTeamId).win ? 'win' : 'loss',
@@ -500,7 +527,7 @@ async function main() {
       const es = (d.ourSide || 'blue') === 'blue' ? 'red' : 'blue';
       // (a) enemy names, role-ordered (top→jng→mid→adc→sup)
       const eSide = d[es] = d[es] || { picks: [], bans: [], names: [] };
-      const foes = md.info.participants.filter(p => p.teamId !== ourTeamId && p.teamPosition)
+      const foes = fillSeats(md.info.participants.filter(p => p.teamId !== ourTeamId)).filter(p => p.teamPosition)
         .sort((a, b) => (POSORD[a.teamPosition] ?? 9) - (POSORD[b.teamPosition] ?? 9));
       if (!(eSide.names || []).some(Boolean)) {
         if (foes.length === 5) { eSide.names = foes.map(p => (p.riotIdGameName || '') + (p.riotIdTagline ? '#' + p.riotIdTagline : '')); dirty = true; }
