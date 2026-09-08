@@ -2959,7 +2959,7 @@ function renderTracker(el) {
       <span class="track-team-rec">${recW}-${recL}</span>
       <span class="track-team-wr ${wrCls(recWr)}">${recG ? recWr + '%' : '—'}</span>
       ${clashChip}${sChip('blue')}${sChip('red')}
-      <span class="track-team-n">${nLine || `${recG} game${recG !== 1 ? 's' : ''} · counts forever`}</span>
+      <span class="track-team-n">${nLine || `${recG} game${recG !== 1 ? 's' : ''} · counts forever`}${useRiot && mainTab === 'flex' ? ' · from the Riot pull (includes games played before tracking began; the match history below lists recorded games only)' : ''}</span>
     </div>`
       })()
   // Counterpick vs blind W/L (Ranked 5's, per-pick granularity from captured sequences).
@@ -3309,7 +3309,7 @@ function renderStatsTab(el) {
       const est = mode === 'ranked5' && k === 'vsp' && !(_coworkStats && _coworkStats.source === 'riot-match-v5')
       return `<th${est ? ' title="Ranked 5&apos;s: estimated from wards placed — op.gg has no vision-score column for scrims"' : ''}>${l}${est ? '*' : ''}</th>`
     }).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="st-note">From our recorded ${modeLbl} full-roster games. Each player's <b>Pos</b> is a dropdown — switch it to see that player's stats <b>for that position only</b> (the number in parentheses is games played there). Defaults to their most-played position; a dimmed row / "—" means no recorded games in the selected position.${mode === 'ranked5' && !(_coworkStats && _coworkStats.source === 'riot-match-v5') ? ' <b>Vision&nbsp;%*</b> for Ranked&nbsp;5\'s is <b>estimated from wards placed</b> (op.gg exposes no vision score for scrims), and <b>Gold&nbsp;%</b> isn\'t available (op.gg shows only team-total gold for scrims) — both come from Riot for Flex.' : ''}</div>
+    <div class="st-note">From our recorded ${modeLbl} full-roster games. Each player's <b>Pos</b> is a dropdown — switch it to see that player's stats <b>for that position only</b> (the number in parentheses is games played there). Defaults to their most-played position; a dimmed row / "—" means no recorded games in the selected position.${mode === 'flex' ? ' Per-player <b>Games</b> here come from the <b>Riot pull</b> — every full-roster Flex game those accounts have ever played, including games from before tracking began — so they are larger than the Tracker\'s count, which only includes recorded games. The two are measuring different things on purpose.' : ''}${mode === 'ranked5' && !(_coworkStats && _coworkStats.source === 'riot-match-v5') ? ' <b>Vision&nbsp;%*</b> for Ranked&nbsp;5\'s is <b>estimated from wards placed</b> (op.gg exposes no vision score for scrims), and <b>Gold&nbsp;%</b> isn\'t available (op.gg shows only team-total gold for scrims) — both come from Riot for Flex.' : ''}</div>
   </div>`
   ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })   // fetch once; re-render when it lands
 }
@@ -4277,7 +4277,12 @@ function ingestGames() {
   // history pull — it's a running update as games are played; op.gg is used to verify/fill stats.
   // Fingerprint = sorted our-champ-ids + day; collapses the same match arriving under a real Riot
   // gameId (live capture) and a synthetic id (Cowork op.gg backfill) into one store row.
-  const fpOf = (picks, date) => Object.values(picks || {}).filter(Boolean).map(String).sort().join(',') + '|' + String(date || '').slice(0, 10)
+  // The day is a WINDOW, not an equality test: Cowork's op.gg backfills are date-only (stamped
+  // 12:00Z) while the real match timestamp often lands on the next UTC day, so exact day
+  // matching left every such pair undeduped (7 flex games were double-counted that way).
+  const fpChamps = picks => Object.values(picks || {}).filter(Boolean).map(String).sort().join(',')
+  const fpDay = date => Math.floor(Date.parse(date || 0) / 86400000)
+  const fpOf = (picks, date) => fpChamps(picks) + '|' + fpDay(date)
   for (const mode of ['flex', 'ranked5', 'adam']) {
     const seenFp = new Set(Object.values(s[mode]).map(g => fpOf(g.picks, g.date)))
     for (const d of historyLoad()) {
@@ -4323,9 +4328,22 @@ function ingestGames() {
       // Fingerprint dedup exists to collapse a Cowork synthetic backfill with the live capture
       // of the SAME game. The adam bucket has no backfills — and its 1-champ fingerprints
       // false-positive when Adam plays the same champ twice in a day — so skip dedup there.
-      if (mode !== 'adam' && fp.split('|')[0] && seenFp.has(fp)) continue   // same match already in the store (other id)
+      const _fc = fpChamps(g.picks), _fd = fpDay(d.date)
+      const fpHit = _fc && (seenFp.has(_fc + '|' + _fd) || seenFp.has(_fc + '|' + (_fd - 1)) || seenFp.has(_fc + '|' + (_fd + 1)))
+      if (mode !== 'adam' && fpHit) continue   // same match already in the store under another id
       s[mode][k] = { win: d.result === 'win', date: d.date, q: d.queueId, side: d.ourSide || null, macro: d.macro || null, lossCause: d.lossCause || null, verdict: d.verdict || null, picks: g.picks, roles: g.roles, bans: (g.bans && g.bans.our) || [], ebans: (g.bans && g.bans.their) || [], enemy: enemyOf(), live: !!d.live, rv: !!d.enemyRolesVerified }
       seenFp.add(fp); changed = true
+    }
+  }
+  // PRUNE: live-drafts.json is authoritative for captured games, so a stored row whose server
+  // entry is gone is a ghost — that is how a duplicate purge done server-side reaches the
+  // client instead of the old rows lingering in localStorage forever. Only runs when the
+  // mirror actually has entries, so an empty/offline history can never wipe the store.
+  const _hist = historyLoad()
+  if (_hist.length) {
+    const alive = new Set(_hist.filter(d => d.gameId != null).map(d => numId(d.gameId)))
+    for (const mode of ['flex', 'ranked5', 'adam']) for (const k of Object.keys(s[mode])) {
+      if (!alive.has(k)) { delete s[mode][k]; changed = true }
     }
   }
   if (changed) { try { localStorage.setItem(GAMES_KEY, JSON.stringify(s)) } catch {} }
