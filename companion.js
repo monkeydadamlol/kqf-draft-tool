@@ -707,14 +707,14 @@ http.createServer(async (req, res) => {
   const TIER_FILE = path.join(ROOT, 'tier-stats.json');
   const TIER_ROLE = r => ({ bot: 'adc', bottom: 'adc', sup: 'support', supp: 'support', jng: 'jungle', jg: 'jungle' })[r] || r;
   const normTier = t => {
-    const out = { tier: t.tier || null, updated: t.updated || null, champs: {} };
+    const out = { tier: t.tier || null, patch: t.patch || null, updated: t.updated || null, champs: {} };
     for (const k in (t.champs || {})) {
       const e = t.champs[k] || {};
       if (isFinite(Number(e.wr))) {   // legacy flat single-role entry
-        out.champs[k] = { [TIER_ROLE(String(e.role || 'any').toLowerCase())]: { wr: Number(e.wr), pr: e.pr == null ? null : isFinite(Number(e.pr)) ? Number(e.pr) : null } };
+        out.champs[k] = { [TIER_ROLE(String(e.role || 'any').toLowerCase())]: { wr: Number(e.wr), pr: e.pr == null ? null : isFinite(Number(e.pr)) ? Number(e.pr) : null, patch: e.patch || null } };
       } else {
         const roles = {};
-        for (const r in e) { const v = e[r] || {}; const wr = Number(v.wr); if (isFinite(wr)) roles[TIER_ROLE(String(r).toLowerCase())] = { wr, pr: v.pr == null ? null : isFinite(Number(v.pr)) ? Number(v.pr) : null }; }
+        for (const r in e) { const v = e[r] || {}; const wr = Number(v.wr); if (isFinite(wr)) roles[TIER_ROLE(String(r).toLowerCase())] = { wr, pr: v.pr == null ? null : isFinite(Number(v.pr)) ? Number(v.pr) : null, patch: v.patch || null }; }
         if (Object.keys(roles).length) out.champs[k] = roles;
       }
     }
@@ -732,15 +732,30 @@ http.createServer(async (req, res) => {
         let t = { tier: null, champs: {} }; try { t = JSON.parse(fs.readFileSync(TIER_FILE, 'utf8')); } catch {}
         t = normTier(t);
         if (p.tier) t.tier = String(p.tier).toLowerCase().slice(0, 20);
+        // The PATCH this data describes. Every role row is stamped with it, because a plain
+        // merge cannot tell fresh numbers from numbers that merely survived: a champ|role that
+        // drops out of op.gg's top-N is never overwritten, so it sits there forever looking
+        // current (19 rows of 26.12 data were still blending into 26.18 that way).
+        const pat = p.patch ? String(p.patch).slice(0, 12) : null;
+        if (pat) t.patch = pat;
+        // replace:true makes a full push AUTHORITATIVE for the roles it covers — anything absent
+        // is dropped rather than lingering. Use it for a complete 5-role refresh.
+        if (p.replace === true) t.champs = {};
         const inc = normTier({ champs: p.champs });
         for (const k in inc.champs) {
           const clean = {};
-          for (const r in inc.champs[k]) { const v = inc.champs[k][r]; if (v.wr >= 30 && v.wr <= 70) clean[r] = v; }   // sanity band
+          for (const r in inc.champs[k]) {
+            const v = inc.champs[k][r];
+            if (v.wr >= 30 && v.wr <= 70) clean[r] = { wr: v.wr, pr: v.pr, patch: v.patch || pat || null };   // sanity band
+          }
           if (Object.keys(clean).length) t.champs[k] = Object.assign(t.champs[k] || {}, clean);   // merge per role
         }
         t.updated = new Date().toISOString();
         fs.writeFileSync(TIER_FILE, JSON.stringify(t, null, 2));
-        J(res, 200, { ok: true, tier: t.tier, champs: Object.keys(t.champs).length });
+        let rows = 0, stale = 0;
+        for (const c in t.champs) for (const r in t.champs[c]) { rows++; if (pat && t.champs[c][r].patch !== pat) stale++; }
+        J(res, 200, { ok: true, tier: t.tier, patch: t.patch || null, replaced: p.replace === true,
+          champs: Object.keys(t.champs).length, roleRows: rows, rowsFromOtherPatches: stale });
       } catch { J(res, 400, { ok: false, error: 'bad payload' }); }
     });
     return;
