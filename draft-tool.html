@@ -1852,6 +1852,13 @@ function applyLiveDraft(s) {
     if (_liveNoDraft) {   // ARAM/Arena/URF: names come from the lobby itself; positions don't exist
       DS[side].names = (t.picks || []).slice(0, 5).map(p => p.name || '').concat(['', '', '', '', '']).slice(0, 5)
       DS[side].roles = [null, null, null, null, null]
+    } else if (side === otherSide()) {
+      // ENEMY NAMES: whenever the client exposes them (Ranked 5's and Clash both do), put them
+      // on the board. This only ran for ARAM-ish queues before, so a scrim lobby showed
+      // 'Red 1..5' even though the companion had the real names and tags all along — which is
+      // also what you read to sanity-check that the scouting below is looking at the right people.
+      const en = (t.picks || []).map(p => p.name || '')
+      if (en.some(Boolean)) DS[side].names = en.concat(['', '', '', '', '']).slice(0, 5)
     }
     // 1) The user's manual placements (⇄) are LAW — pin those champs to their chosen slots
     //    first so a live re-sync never snaps a hand-corrected pick back to the wrong position.
@@ -2028,8 +2035,11 @@ async function scoutEnemy(name, tag) {
     _scout.players[name] = d.pool.filter(e => (e.games || 0) >= 3)   // per-opponent pool → ban brief
     for (const e of d.pool) {
       if (e.games < 3) continue
-      const m = _scout.comfort[e.championId] = _scout.comfort[e.championId] || { games: 0, wins: 0, who: [] }
+      const m = _scout.comfort[e.championId] = _scout.comfort[e.championId] || { games: 0, wins: 0, who: [], best: null }
       m.games += e.games; m.wins += e.wins; if (!m.who.includes(name)) m.who.push(name)
+      // Keep the single biggest owner: 'their highest mastery' is one player's 600 games, not
+      // five players' 20 each added together.
+      if (!m.best || e.games > m.best.games) m.best = { games: e.games, wins: e.wins, who: name }
     }
     render()   // refresh ban suggestions with the new intel
   } catch { /* companion/op.gg hiccup — ignore */ }
@@ -2046,7 +2056,7 @@ function opponentBanBrief() {
     for (const e of pool) {
       if ((e.games || 0) < 5 || !CHAMPS[e.championId]) continue
       const wrD = 50 + (((e.games ? Math.round((e.wins || 0) / e.games * 100) : 50)) - 50) * shrinkN(e.games)
-      const mastery = Math.min(1, e.games / 25) * (0.4 + 0.6 * wrD / 100)
+      const mastery = masteryScore(e.games) * (0.4 + 0.6 * wrD / 100)
       const threat = 1 + struggleBanBoost(e.championId) * 3          // our scrim history vs it
       let vuln = 1                                                    // does it counter OUR mains?
       const whys = []
@@ -2193,9 +2203,16 @@ function scoutFromLive(s) {
   for (const p of (t.picks || [])) if (p.name && p.name.length > 2) scoutEnemy(p.name, p.tag)
 }
 // Comfort/threat of banning champ `cid`: how much the enemy mains it (+ who).
+// Mastery keeps separating well past the point where something is merely 'a main': 600 games
+// on a champion is a different animal from 40, and the old flat cap at 25 games made them
+// identical — which is how a 43-game 42% Malzahar outranked a 614-game 55% Urgot in a live
+// scrim ban phase. Log curve: 25g ~ 0.53, 100g ~ 0.84, 200g+ ~ 1.
+const masteryScore = g => Math.min(1, Math.log10(1 + (g || 0) / 3) / Math.log10(1 + 200 / 3))
 function enemyComfort(cid) {
   const m = _scout.comfort[cid]; if (!m || m.games < 6) return null   // below this it isn't a main, it's a dabble
-  return { games: m.games, wins: m.wins, wr: Math.round(m.wins / m.games * 100), who: m.who }
+  const b = m.best || { games: m.games, wins: m.wins, who: m.who[0] }
+  return { games: m.games, wins: m.wins, wr: Math.round(m.wins / m.games * 100), who: m.who,
+    bestGames: b.games, bestWr: Math.round(b.wins / Math.max(1, b.games) * 100), bestWho: b.who }
 }
 function startLive() {
   // The companion exposes /api/lcu; the static github.io site doesn't → stays manual.
@@ -5131,18 +5148,20 @@ function getSuggestions() {
       // (a full main at ~25 games), and the win-rate edge is SHRUNK by sample size so a 5-game
       // 80% blip can never outrank a 30-game main — which is what the old formula did, because
       // its win-rate term was uncapped and undamped.
-      const _n = ec.games
-      const mastery = Math.min(1, _n / 25)
-      const wrEdge = Math.max(-0.25, Math.min(0.25, (ec.wr - 50) / 100)) * shrinkN(_n)
-      scoutBoost = mastery * 0.40 + wrEdge * 0.5
+      const _n = ec.bestGames, _wr = ec.bestWr
+      const mastery = masteryScore(_n)
+      // Win rate is a real term now, not a rounding error: a champ they LOSE on is not worth a
+      // ban, however many games they have on it. Still shrunk by sample size.
+      const wrEdge = Math.max(-0.25, Math.min(0.25, (_wr - 50) / 100)) * shrinkN(_n)
+      scoutBoost = mastery * 0.85 + wrEdge * 0.9   // dominant: per Adam, scouted mastery leads the ban list
       if (threatToUs > 0.4) scoutBoost += 0.12
       // If we already hard-counter their one-trick (a locked ally or the role player's pool
       // beats it), we don't need to BAN it — we can just counter-pick it. Drop the priority.
       if (weCounterInLane(c.id, mySide)) {
         scoutBoost *= 0.8
-        scoutNote = `${ec.who[0]} mains it (${ec.games}g, ${ec.wr}%) — but we can counter it in lane, so banning is low value.`
+        scoutNote = `${ec.bestWho} mains it (${ec.bestGames}g, ${ec.bestWr}%) — but we can counter it in lane, so banning is low value.`
       } else {
-        scoutNote = `${ec.who[0]} mains it (${ec.games}g, ${ec.wr}%)${threatToUs > 0.4 ? ' and it counters your comp' : ''} — deny their comfort.`
+        scoutNote = `${ec.bestWho} mains it (${ec.bestGames}g, ${ec.bestWr}%)${threatToUs > 0.4 ? ' and it counters your comp' : ''} — deny their comfort.`
       }
     }
     // Counters our COMP (not just a lane pick): a champ that beats our forming
@@ -5189,7 +5208,7 @@ function getSuggestions() {
     // Sub tells you WHY it's a ban target (enemy's personal record if scouted; else the
     // dominant reason) — not the generic solo-queue WR.
     const sr = struggle > 0 ? historyStats().enemy[CHAMPS[c.id].name] : null
-    let banSub = ec ? `🎯 ${ec.who[0]} ${ec.games}g · ${ec.wr}%`
+    let banSub = ec ? `🎯 ${ec.bestWho} ${ec.bestGames}g · ${ec.bestWr}%`
       : struggle > 0 ? `you're ${sr.w}-${sr.l} vs it`
       : antiComp >= 0.05 ? 'counters your comp'
       : threatToUs > 0.4 ? 'counters your picks'
