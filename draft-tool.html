@@ -586,6 +586,10 @@ const KQF_ROSTER = [
   { name:'yoitssam',        display:'YoitsSam',        defaultRole:'support', isSub:false, opggTag:'NA1'   },
   { name:'lp fisherman',    display:'LP Fisherman',    defaultRole:'adc',     isSub:true,  opggTag:'NA1'   },
   { name:'maul me maybe',   display:'Maul Me Maybe',   defaultRole:'mid',     isSub:true,  opggTag:'NA1'   },
+  // Trey's scrim alt — the jungler in the team's best lineup (13-6). It only ever existed as a
+  // browser-local custom player, so any fresh browser or cleared storage dropped it from the
+  // roster and the lobby matcher recorded its picks as 'Random (fill)'. Core roster now.
+  { name:'ihatethisgame',   display:'IHATETHISGAME',   defaultRole:'jungle',  isSub:true,  opggTag:'3333'  },
   // Rotating fills for Ranked 5's (per Adam 7/18, second slot 7/31): a DIFFERENT random human
   // each time, so there's no op.gg account to pull — stats/picks record under these fill slots.
   // 3 core roster + 2 fills = a full Ranked 5's team (companion counts 3-of-5 for q710/700).
@@ -4625,6 +4629,10 @@ function ingestGames() {
         // role-ordered gets fixed), so Picks & Bans re-buckets to the role actually played.
         const cg = captureToGame(d), rl = cg.roles
         if (Object.keys(rl || {}).length && JSON.stringify(rl) !== JSON.stringify(s[mode][k].roles || null)) { s[mode][k].roles = rl; changed = true }
+        // PICK KEYS re-sync too, not just roles: when the roster changes, a browser that recorded a
+        // game before it knew an account re-attributes picks it had filed under 'random'. Without
+        // this the alt's 19 scrims stayed credited to Random (fill) forever in that browser.
+        if (Object.keys(cg.picks || {}).length && JSON.stringify(cg.picks) !== JSON.stringify(s[mode][k].picks || null)) { s[mode][k].picks = cg.picks; changed = true }
         // Backfill/re-sync ENEMY bans (tracker shows both ban lists) — rows stored before this
         // field existed pick them up from the server entry on the next ingest.
         const eb = (cg.bans && cg.bans.their) || []
