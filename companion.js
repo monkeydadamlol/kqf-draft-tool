@@ -116,7 +116,7 @@ async function scoutSummoner(name, tag) {
   const r = await fetch(url, { headers: SCOUT_UA });
   if (!r.ok) return null;
   const pool = parsePool(await r.text());
-  _scoutCache[key] = { t: Date.now(), pool };
+  if (pool.length) _scoutCache[key] = { t: Date.now(), pool };   // only cache success
   return pool;
 }
 
@@ -261,10 +261,20 @@ const foldName = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').t
 const ROSTER_NAMES = new Set(['thedrunkofrivia', 'teemoboy2011', 'styiebender', 'monkeydadam', 'yoitssam', 'lp fisherman']);
 // Include any custom-added players (e.g. Kyle / "maul me maybe") so full-roster detection
 // and per-player learning count them too.
+// Riot TAGS for our own accounts. Lookups that arrive without a tag used to default to NA1,
+// which silently resolves nothing for Teemoboy2011#Smile or IHATETHISGAME#3333 — Trey was
+// unscoutable on both accounts and nothing flagged it, because an empty pool looks like data.
+const ROSTER_TAGS = { thedrunkofrivia: 'NA1', teemoboy2011: 'Smile', styiebender: 'NA1', monkeydadam: 'NA1',
+  yoitssam: 'NA1', 'lp fisherman': 'NA1', 'maul me maybe': 'NA1', ihatethisgame: '3333', shinytinkaton: '0959', auto10deaths: 'NA1' };
 try {
   const _ex = JSON.parse(fs.readFileSync(path.join(ROOT, 'roster-custom.json'), 'utf8'));
-  for (const p of (Array.isArray(_ex) ? _ex : [])) if (p && p.name) ROSTER_NAMES.add(foldName(p.name));
+  for (const p of (Array.isArray(_ex) ? _ex : [])) if (p && p.name) {
+    ROSTER_NAMES.add(foldName(p.name));
+    if (p.opggTag) ROSTER_TAGS[foldName(p.name)] = p.opggTag;
+  }
 } catch { /* no custom players */ }
+// The tag to use: what the caller sent, unless they sent none — then our roster's known tag.
+const tagFor = (name, sent) => (sent && sent.trim()) || ROSTER_TAGS[foldName(name)] || 'NA1';
 const POS_ROLE = { top: 0, jungle: 1, mid: 2, adc: 3, support: 4 };
 let CHAMP_NAME = {};       // championId -> name (from Data Dragon, loaded at startup)
 let myPuuid = null;
@@ -590,11 +600,18 @@ http.createServer(async (req, res) => {
   // Scout an enemy summoner's op.gg ranked pool (for target-ban suggestions).
   if (url === '/api/scout') {
     const q = new URLSearchParams(req.url.split('?')[1] || '');
-    const name = (q.get('name') || '').trim(), tag = (q.get('tag') || 'NA1').trim();
+    const name = (q.get('name') || '').trim(); let tag = tagFor(name, q.get('tag'));
     if (!name) return J(res, 400, { ok: false, error: 'name required' });
     try {
       // Season pool and lifetime mastery in parallel — one call gives the Enemy Team page both.
-      const [pool, mastery] = await Promise.all([scoutSummoner(name, tag), scoutMastery(name, tag).catch(() => null)]);
+      let [pool, mastery] = await Promise.all([scoutSummoner(name, tag), scoutMastery(name, tag).catch(() => null)]);
+      // An explicit-but-wrong tag for one of OUR accounts (e.g. a caller assuming NA1) gets one
+      // retry with the tag we know is right.
+      const known = ROSTER_TAGS[foldName(name)];
+      if ((!pool || !pool.length) && (!mastery || !mastery.length) && known && known.toLowerCase() !== tag.toLowerCase()) {
+        tag = known;
+        [pool, mastery] = await Promise.all([scoutSummoner(name, tag), scoutMastery(name, tag).catch(() => null)]);
+      }
       return J(res, 200, { ok: !!pool, name, tag, pool: pool || [], mastery: mastery || [] });
     }
     catch (e) { return J(res, 200, { ok: false, error: String(e.message || e), pool: [] }); }
@@ -602,7 +619,7 @@ http.createServer(async (req, res) => {
   // Per-player OP.GG stats (games, win rate, KDA, avg K/D/A) for the Stats tab.
   if (url === '/api/player-stats') {
     const q = new URLSearchParams(req.url.split('?')[1] || '');
-    const name = (q.get('name') || '').trim(), tag = (q.get('tag') || 'NA1').trim();
+    const name = (q.get('name') || '').trim(), tag = tagFor(name, q.get('tag'));   // our accounts' real tags, not a blind NA1
     if (!name) return J(res, 400, { ok: false, error: 'name required' });
     try { const stats = await playerStats(name, tag); return J(res, 200, { ok: !!stats, name, tag, stats: stats || null }); }
     catch (e) { return J(res, 200, { ok: false, error: String(e.message || e), stats: null }); }
