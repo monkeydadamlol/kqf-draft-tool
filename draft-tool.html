@@ -2057,6 +2057,7 @@ function buildVerdict() {
     detail: {
       us: { score: +us.score.toFixed(1), parts: us.parts, bridgeParts: us.bridgeParts, riskParts: us.riskParts },
       them: { score: +them.score.toFixed(1), payoff: them.payoff, bridge: them.bridge, risk: them.risk },
+      config: { clashBias: CLASH_BIAS_ON, lanePriority: mainTab === 'ranked5' },
       legacy: { q: draftQualityScore(p) - draftQualityScore(e), style: ARCH_COUNTERS[ea] === oa ? 1 : ARCH_COUNTERS[oa] === ea ? -1 : 0 },
     },
   }
@@ -4773,6 +4774,26 @@ function rosterInsights() {
   }
 }
 // Ban value from struggle history: how much facing this champ has cost us games.
+// §5.3 LANE PRIORITY (Cowork draft-algorithm spec, from 35 recorded Ranked 5's games): mid is
+// the only lane that correlates with winning (mid behind 500+ = 4-11); top is behind in wins and
+// losses alike (10-8 when behind) and does not decide games. So in Ranked 5's, counterpick
+// weight moves off top and onto mid. Other modes unchanged.
+const LANE_PRIORITY_R5 = { mid: 1.4, jungle: 1.15, support: 1.0, adc: 1.0, top: 0.7 }
+const lanePriority = r => mainTab === 'ranked5' ? (LANE_PRIORITY_R5[r] || 1) : 1
+// §5.2: clashBias is a SWITCH rather than baked in, so it can be tested (§7 H1). Default on;
+// localStorage kqf_clash_bias = 'off' disables it. The setting is recorded on every verdict.
+const CLASH_BIAS_ON = (() => { try { return localStorage.getItem('kqf_clash_bias') !== 'off' } catch { return true } })()
+// How often WE banned each champion in this mode's recorded games — for 'never banned' ban reasons.
+let _banCountCache = { key: '', map: {} }
+function ourBanCounts() {
+  const m = ingestGames()[modeKey()] || {}
+  const key = mainTab + ':' + Object.keys(m).length
+  if (_banCountCache.key === key) return _banCountCache.map
+  const map = {}
+  for (const g of Object.values(m)) for (const id of (g.bans || [])) map[id] = (map[id] || 0) + 1
+  _banCountCache = { key, map }
+  return map
+}
 function struggleBanBoost(champId) {
   const name = CHAMPS[champId]?.name; if (!name) return 0
   const r = historyStats().enemy[name]
@@ -5164,7 +5185,7 @@ function getSuggestions() {
                      : (entry && entry.source === 'roster' && entry.rosterGames >= 2 && entry.winRate >= 55) ? 0.5 : 0
       // Role-pair synergy (bot duo / jungle-support / jungle-mid) with our locked picks.
       const syn = rolePairSynergy(c.id, role, allyByRole).score
-      const laneW = LANE_COUNTER_W[role] ?? 0.6
+      const laneW = (LANE_COUNTER_W[role] ?? 0.6) * lanePriority(role)   // §5.3: Ranked 5's leans on mid, off top
 
       // #1 LANE MATCHUP — counterpicking, biggest in SOLO lanes. The lane opponent is the
       // enemy in OUR role's lane (assigned role), so an enemy jungle Wukong never figures
@@ -5305,7 +5326,7 @@ function getSuggestions() {
       const conceptAlign = (ccA && ourArchNow && ccA.teamfight === ARCH_TO_TF[ourArchNow]) ? 0.04 : 0
       // §2 CLASH BIAS — organized-play modifier, ranked5/Clash ONLY (inverts in soloq; the
       // adam tab keeps its own scoring untouched).
-      const clashB = (isOurs && mainTab === 'ranked5') ? clashBiasOf(c.id) : 0
+      const clashB = (isOurs && mainTab === 'ranked5' && CLASH_BIAS_ON) ? clashBiasOf(c.id) : 0
       // §3 COMFORT-OVER-COHESION — structural comp-need boosts don't apply to a champ the
       // role player barely plays: the 60-CS-down first-time Ornn loses more games than the
       // imperfect comfort pick. (Ranked 5's only; mastery = 3+ pool games or a vouched pref.)
@@ -5371,7 +5392,9 @@ function getSuggestions() {
     const champEnemyRoles = [...champRoles(c.id)]
     const canBePicked = enemyOpen.length === 0 || champEnemyRoles.some(r => enemyOpen.includes(r))
 
-    const threatToUs = counterScore(c, ourPicks)
+    // No picks yet = nothing to counter. counterScore() returns a neutral 0.5 for an empty list,
+    // which labelled EVERY champion 'counters your picks' on an empty board — a false reason.
+    const threatToUs = ourPicks.length ? counterScore(c, ourPicks) : 0
     const mBest = metaForRole(c.id, null)
     const prScore = mBest.pr !== null ? Math.min(1, mBest.pr / 15) : 0.35
     // Hard-counters a champion we've locked IN ITS LANE → top deny priority. Role-aware:
@@ -5473,18 +5496,32 @@ function getSuggestions() {
     // into our AD, assassin into our squishies, splitter into our no-engage…) is a prime ban.
     const exoHits = canBePicked ? exodiaClusters([c.id], ourProfileEx) : []
     const exoBoost = exoHits.length ? 0.14 : 0
+    // §4 PRIORITY CHANNEL: max(scoutedMastery, empiricalHarm, metaThreat) — each reason can carry a
+    // ban on its own. As a sum, our own record against a champion was a ≤0.18 afterthought: Thresh
+    // went 0-3 against us and was banned 0 times while the list kept serving the same static meta
+    // bans. Harm is damped n/(n+3), so a 0-3 still can't outrank a scouted one-trick on noise alone.
+    const hr = (mainTab === 'ranked5' || mainTab === 'flex') ? historyStats().enemy[CHAMPS[c.id].name] : null
+    const hn = hr ? hr.w + hr.l : 0
+    const empiricalHarm = hr && hn >= 2 && hr.l > hr.w ? ((hr.l - hr.w) / hn) * (hn / (hn + 3)) : 0   // 0-3 → .50, 1-3 → .29, 2-4 → .22
+    const metaThreat = 0.4 * Math.max(mBest.score, proBan)
+    const priority = Math.max(scoutBoost, empiricalHarm, metaThreat)
+    const priorityWhy = scoutBoost > 0 && priority === scoutBoost ? 'scout' : empiricalHarm > 0 && priority === empiricalHarm ? 'harm' : 'meta'
+    const timesBanned = ourBanCounts()[c.id] || 0
     let banScore = threatToUs * protectW + breakBonus + openBonus + denyCounter + exoBoost + hateBoost
-                 + enemyWants * 0.20 + punishesComfort + scoutBoost + antiComp * 1.8 + struggle + sylasProtect + splitPush
-                 + mBest.score * 0.07 + proBan * 0.13 + prScore * 0.04   // WR is a light baseline; counters lead
+                 + enemyWants * 0.20 + punishesComfort + antiComp * 1.8 + sylasProtect + splitPush
+                 + priority + prScore * 0.04
     // ROLE-AWARE BAN FILTER: if the enemy already filled every role this champ plays,
     // they CAN'T pick it → banning it is wasted. Drop it from the ban list entirely
     // (e.g. once their top is locked, stop suggesting top-laner bans).
     const wastedBan = !enemyBanTurn && theirPicks.length >= 1 && !canBePicked
     // Sub tells you WHY it's a ban target (enemy's personal record if scouted; else the
     // dominant reason) — not the generic solo-queue WR.
-    const sr = struggle > 0 ? historyStats().enemy[CHAMPS[c.id].name] : null
-    let banSub = ec ? `🎯 ${ec.bestWho} ${ec.bestGames}g · ${ec.bestWr}%`
-      : struggle > 0 ? `you're ${sr.w}-${sr.l} vs it`
+
+    // The sub line says which channel is carrying the ban, so Adam can overrule with information.
+    const harmSub = () => `📉 ${hr.w}-${hr.l} vs us · ${timesBanned ? 'banned ' + timesBanned + '×' : 'never banned'}`
+    let banSub = priorityWhy === 'harm' ? harmSub()
+      : ec ? `🎯 ${ec.bestWho} ${ec.bestGames}g · ${ec.bestWr}%`
+      : empiricalHarm > 0 ? harmSub()
       : antiComp >= 0.05 ? 'counters your comp'
       : threatToUs > 0.4 ? 'counters your picks'
       : proBan >= 0.5 ? 'high meta priority'
@@ -5492,11 +5529,12 @@ function getSuggestions() {
     let banReason = generateBanReason(c, ourPicks, theirPicks, enemyWants >= 0.5, comfortHit, ourByRole)
     if (sylasProtect) { banReason = `Steals your ${CHAMPS[stolenAlly].name}'s ult — ban it to protect your engage.`; banSub = `protects ${CHAMPS[stolenAlly].name}` }
     if (antiComp >= 0.05 && !scoutNote && !sylasProtect) banReason = `Counters your ${ourArchForBan} comp — worth denying. ` + (banReason || '')
-    if (struggle > 0) banReason = `Your roster is ${sr.w}-${sr.l} against it — a recurring problem. ` + (banReason || '')
+    if (priorityWhy === 'harm') banReason = `${CHAMPS[c.id].name} — ${hr.w}-${hr.l} against us, ${timesBanned ? 'banned only ' + timesBanned + '×' : 'never banned'}. ` + (banReason || '')
+    else if (empiricalHarm > 0) banReason = (banReason ? banReason + ' ' : '') + `We're ${hr.w}-${hr.l} against it.`
     if (denyNote) { banReason = denyNote + ' ' + (banReason || ''); if (denyCounter >= 0.1) banSub = 'protects your next pick' }
     if (exoHits.length) { banReason = `🃏 Exodia risk: ${exoHits[0].label}. ` + (banReason || ''); if (!scoutNote) banSub = 'would Exodia your comp' }
     if (hateWho) { banReason = `${hateWho} hates facing it — comfort ban (lane morale is real in a team game). ` + (banReason || ''); if (!scoutNote) banSub = `${hateWho}'s hate-ban` }
-    if (scoutNote) banReason = banReason ? scoutNote + ' ' + banReason : scoutNote
+    if (scoutNote) banReason = priorityWhy === 'scout' ? (banReason ? scoutNote + ' ' + banReason : scoutNote) : (banReason ? banReason + ' ' + scoutNote : scoutNote)
     // ENEMY BAN PREDICTION — flip to what THEY would ban to deny US (our comfort/strengths).
     if (enemyBanTurn) {
       // They ban to deny US — only champs that fit a role we STILL NEED (no filled
@@ -5895,7 +5933,8 @@ function renderSuggestions() {
     if ((mainTab === 'flex' || mainTab === 'ranked5') && !isBan) {
       const open = openRolesFor(mySide)
       if (open.length >= 2) {
-        const ORDER = ['adc', 'jungle', 'mid', 'support', 'top']
+        // Ranked 5's: top is drafted as a self-sufficient blind weakside and MID is held for the counterpick (§5.3).
+        const ORDER = mainTab === 'ranked5' ? ['adc', 'jungle', 'top', 'support', 'mid'] : ['adc', 'jungle', 'mid', 'support', 'top']
         const seq = ORDER.filter(r => open.includes(r))
         const holds = [], hovers = []
         for (const r of open) {
@@ -5920,7 +5959,7 @@ function renderSuggestions() {
           notes.push(`🥇 B1 = the one true power pick — take the strongest flex/OP on the board, not a comfort pick`)
         if (mySide === 'red')
           notes.push(`🛡 red side: every pick pair answers theirs — leave your counterpick roles open longest`)
-        const CP_SENS = ['top', 'mid', 'support', 'adc', 'jungle']
+        const CP_SENS = mainTab === 'ranked5' ? ['mid', 'jungle', 'support', 'adc', 'top'] : ['top', 'mid', 'support', 'adc', 'jungle']
         const lastR = CP_SENS.find(r => open.includes(r))
         if (lastR) notes.push(`🧷 last-pick plan: save <b>${lastR.toUpperCase()}</b> for the full counterpick`)
         html += `<div class="sug-role-hdr">🧭 Pick order: ${seq.map(r => r.toUpperCase()).join(' → ')}${notes.length ? ' · ' + notes.join(' · ') : ''}</div>`
@@ -6555,7 +6594,7 @@ function renderComp() {
         let sum = 0, n = 0
         for (const g of Object.values(ingestGames()[modeKey()] || {})) if (g.macro && g.macro.gd14 != null) { sum += g.macro.gd14; n++ }
         const gd = n >= 3 ? ` (our recorded games average <b>${sum >= 0 ? '+' : ''}${(sum / n / 1000).toFixed(1)}k</b> @14 — plan for it)` : ''
-        inner += `<div class="wc-item" style="color:#E8B465">⏳ Timing gap: they spike FIRST — don't bleed early. ${powerSpikeWindow(p.timing)}${gd}</div>`
+        inner += `<div class="wc-item" style="color:var(--gray-l)">⏳ Observation: they spike first on paper. ${powerSpikeWindow(p.timing)}${gd} For this team gold at 14 is a weak predictor — leads of +3k converted only 5-3 — so don't force plays to protect an early lead.</div>`
       }
       const disTools = (e.champs || []).filter(c => PEEL.has(c.id)).map(c => c.name)
       if ((p.engage >= 2 || oa === 'Engage' || oa === 'Dive') && disTools.length >= 2) {
