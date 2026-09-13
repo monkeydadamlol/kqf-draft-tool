@@ -366,7 +366,11 @@ function snapshotDraft(s) {
       // the ENEMY side too whenever the client exposes names (Clash/customs do; ranked hides
       // them → stays ''). Was our-team-only, which shipped Clash game 5604271653 with empty
       // enemy names despite them being visible in champ select (Cowork bug flag 7/19).
-      side[sd].names[slot] = c.gameName || c.summonerName || '';
+      // Enemy names keep their Riot TAG as Name#TAG — the form match-v5 enrichment already writes —
+      // so an opponent can be looked up on op.gg later. Dropping it left 25 of 39 scrims with names
+      // no one could resolve. Our side stays bare: the roster matches on the plain name.
+      const _nm = c.gameName || c.summonerName || '';
+      side[sd].names[slot] = (!isOurTeam && _nm && c.tagLine) ? _nm + '#' + c.tagLine : _nm;
     }
   });
   fill(s.myTeam, true); fill(s.theirTeam, false);
@@ -414,7 +418,7 @@ function parseGame(g) {
   const parts = (g.participants || []).map(p => {
     const pl = idents[p.participantId] || {};
     return { championId: p.championId, teamId: p.teamId, role: lcuRoleOf(p),
-      name: pl.gameName || pl.summonerName || '', puuid: pl.puuid || '', win: !!(p.stats && p.stats.win) };
+      name: pl.gameName || pl.summonerName || '', tag: pl.tagLine || '', puuid: pl.puuid || '', win: !!(p.stats && p.stats.win) };
   });
   const meP = parts.find(p => p.puuid === myPuuid) || parts[0];
   if (!meP) return null;
@@ -437,7 +441,7 @@ function parseGame(g) {
     for (const p of parts.filter(x => x.teamId === teamId)) {
       let slot = POS_ROLE[p.role];
       if (slot == null || sd.picks[slot]) { slot = sd.picks.indexOf(null); sd.exact = false; }
-      if (slot >= 0 && slot < 5) { sd.picks[slot] = nm(p.championId); sd.names[slot] = p.name; }
+      if (slot >= 0 && slot < 5) { sd.picks[slot] = nm(p.championId); sd.names[slot] = (!withNames && p.name && p.tag) ? p.name + '#' + p.tag : p.name; }
     }
     sd.bans = (bansByTeam[teamId] || []).map(nm).filter(Boolean);
     return sd;

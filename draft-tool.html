@@ -5899,7 +5899,9 @@ function renderSuggestions() {
       const brief = opponentBanBrief()
       if (brief.length) {
         const enames = DS[otherSide()].names.filter(Boolean)
-        const habit = enames.length >= 3 && _coachNotes && _coachNotes.scout && _coachNotes.scout[enames.slice().sort().join('|')]
+        // Scout-note keys are sorted names; accept them with or without #TAG so either form matches.
+        const _bare = n => String(n).split('#')[0].trim().toLowerCase(), _want = enames.map(_bare).sort().join('|')
+        const habit = enames.length >= 3 && _coachNotes && _coachNotes.scout && (_coachNotes.scout[enames.slice().sort().join('|')] || Object.entries(_coachNotes.scout).find(([k]) => k.split('|').map(_bare).sort().join('|') === _want)?.[1])
         html += `<div class="sug-role-hdr" style="font-weight:600">📇 <b>Opponent ban brief</b> <span class="ec-sub">their mastery × our history × counters our mains</span></div>`
         if (habit) html += `<div class="sug-role-hdr" style="color:var(--gray-l)">📋 ${esc(habit)}</div>`
         for (const o of brief)

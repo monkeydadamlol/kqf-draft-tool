@@ -532,6 +532,14 @@ async function main() {
       if (!(eSide.names || []).some(Boolean)) {
         if (foes.length === 5) { eSide.names = foes.map(p => (p.riotIdGameName || '') + (p.riotIdTagline ? '#' + p.riotIdTagline : '')); dirty = true; }
       }
+      // RE-TAG: names captured live or healed from the client before 09-12 have no Riot tag.
+      // Rewrite them from match-v5, matched by CHAMPION so name[i] still describes pick[i].
+      if (foes.length === 5 && (eSide.names || []).some(n => n && !String(n).includes('#'))) {
+        const byChamp = {};
+        for (const p of foes) { const cn = keyToNameE[String(p.championId)] || p.championName; if (cn && p.riotIdGameName && p.riotIdTagline) byChamp[cn] = p.riotIdGameName + '#' + p.riotIdTagline; }
+        const next = (eSide.names || []).map((n, i) => (n && !String(n).includes('#') && byChamp[(eSide.picks || [])[i]]) ? byChamp[(eSide.picks || [])[i]] : n);
+        if (JSON.stringify(next) !== JSON.stringify(eSide.names)) { eSide.names = next; dirty = true; }
+      }
       // (a2) enemy picks role-ordered + VERIFIED from teamPosition (post-game ground truth).
       // Live captures hold enemy picks in pick order with guessed roles — every past role
       // mix-up (Xerath "top", Jhin "bot") needed a manual fix. match-v5 knows the real seats,
@@ -540,6 +548,9 @@ async function main() {
         const picks5 = foes.map(p => keyToNameE[String(p.championId)] || p.championName);
         if (picks5.every(Boolean)) {
           eSide.picks = picks5;
+          // Names must move WITH the picks. Reordering picks into lane order while leaving names in
+          // pick order attached every live-captured name to a different champion.
+          eSide.names = foes.map(p => (p.riotIdGameName || '') + (p.riotIdTagline ? '#' + p.riotIdTagline : ''));
           eSide.roles = ['top', 'jungle', 'mid', 'adc', 'support'];
           d.enemyRolesVerified = true; dirty = true;
         }
