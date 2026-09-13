@@ -72,9 +72,12 @@ const unescapeJson = (s) => s
 
 function parseCounters(html) {
   const u = unescapeJson(html);
-  const out = {}; let m; COUNTER_RE.lastIndex = 0;
-  while ((m = COUNTER_RE.exec(u))) out[m[4]] = +m[3];   // opp name -> opp wr vs this champ (%)
-  return out;
+  const wr = {}, games = {}; let m; COUNTER_RE.lastIndex = 0;
+  // opp name -> opp wr vs this champ (%), plus the matchup's game count. The count was captured
+  // by the regex all along and thrown away, which left no way to tell a real counter from a
+  // 12-game fluke at 65%.
+  while ((m = COUNTER_RE.exec(u))) { wr[m[4]] = +m[3]; games[m[4]] = +m[1]; }
+  return { wr, games };
 }
 function parseSynergy(html) {
   const u = unescapeJson(html);
@@ -102,14 +105,14 @@ async function main() {
   if (LIMIT) champs = champs.slice(0, LIMIT);
   console.log(`Pulling ${champs.length} champions from op.gg ...`);
 
-  const counters = {}, synergy = {};
+  const counters = {}, counterGames = {}, synergy = {};
   let okC = 0, okS = 0, fail = [];
   await mapLimit(champs, 6, async (c) => {
     const [hc, hs] = await Promise.all([
       getText(`https://op.gg/lol/champions/${c.slug}/counters`),
       getText(`https://op.gg/lol/champions/${c.slug}/synergies`),
     ]);
-    if (hc) { const d = parseCounters(hc); if (Object.keys(d).length) { counters[c.name] = d; okC++; } }
+    if (hc) { const d = parseCounters(hc); if (Object.keys(d.wr).length) { counters[c.name] = d.wr; counterGames[c.name] = d.games; okC++; } }
     if (hs) { const d = parseSynergy(hs); if (Object.keys(d).length) { synergy[c.name] = d; okS++; } }
     if (!hc && !hs) fail.push(c.slug);
   });
@@ -187,7 +190,7 @@ async function main() {
     else console.log(`  ✗ ${mode} stats parse found nothing (page layout change?)`);
   }
 
-  const payload = { v: ver, generated: new Date().toISOString(), counters, synergy, stats, itero, pools, modes };
+  const payload = { v: ver, generated: new Date().toISOString(), counters, counterGames, synergy, stats, itero, pools, modes };
   fs.writeFileSync(OUT, 'window.OPGG_DATA = ' + JSON.stringify(payload) + ';\n');
   console.log(`Done. counters:${okC} synergy:${okS} stats:${Object.keys(stats).length} champs. Failed slugs: ${fail.join(', ') || 'none'}`);
   console.log(`Wrote ${OUT} (${(fs.statSync(OUT).size / 1024).toFixed(0)} KB)`);

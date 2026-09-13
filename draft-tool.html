@@ -333,6 +333,30 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 .ec-grid{display:flex;flex-wrap:wrap;gap:6px}
 .ec-cell{width:44px;text-align:center}
 .ec-cell img{width:40px;height:40px;border-radius:6px;border:1px solid var(--line)}
+/* Enemy Team page */
+.sc-controls{display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px}
+#sc-paste{flex:1;min-width:240px;height:36px;background:var(--dark);border:1px solid var(--gold-d);color:var(--gold-l);border-radius:4px;padding:5px 7px;font-size:11px;resize:vertical;font-family:inherit}
+.sc-sort{display:flex;gap:4px;align-items:center;font-size:10px;color:var(--gray-l)}
+.sc-grid{display:flex;flex-direction:column;gap:10px}
+.sc-card{border:1px solid var(--gold-d);border-radius:6px;background:var(--dark2);padding:8px 10px;overflow-x:auto}
+.sc-card-h{display:flex;align-items:baseline;gap:10px;margin-bottom:6px;flex-wrap:wrap}
+.sc-pname{font-weight:700;font-size:13px}
+.sc-pname a{color:var(--gold-l);text-decoration:none}
+.sc-pname a:hover{text-decoration:underline}
+.sc-lock{font-size:10px;color:var(--gold);font-weight:600}
+.sc-cols,.sc-row{display:grid;grid-template-columns:28px 118px 104px 104px minmax(260px,1fr);align-items:center;gap:8px;min-width:640px}
+.sc-cols{font-size:9px;letter-spacing:.5px;text-transform:uppercase;color:var(--gray);padding-bottom:3px}
+.sc-row{padding:3px 0;border-top:1px solid #ffffff0d}
+.sc-row.sc-picked{background:#c8aa6e14}
+.sc-champ{width:26px;height:26px;border-radius:4px;border:1px solid var(--gold-d)}
+.sc-name{font-size:12px;color:var(--gold-l);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-stat,.sc-mast{font-size:11px;color:var(--gray-l);white-space:nowrap}
+.sc-stat b,.sc-mast b{color:var(--gold-l)}
+.sc-counters{display:flex;gap:4px;flex-wrap:wrap}
+.sc-ctr{display:inline-flex;align-items:center;gap:3px;font-size:10px;color:var(--gray-l);border:1px solid #ffffff17;border-radius:4px;padding:1px 5px 1px 1px;cursor:default}
+.sc-ctr img{width:18px;height:18px;border-radius:3px}
+.sc-ctr.ours{border-color:var(--green);color:var(--green)}
+.sc-ctr i{font-style:normal;font-weight:700;margin-left:2px}
 .ec-rec{font-size:10px;font-weight:700;margin-top:1px}
 .pb-row{display:flex;align-items:flex-start;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
 .pb-lbl{width:74px;flex:none;font-size:10px;font-weight:700;color:var(--gray-l);text-transform:uppercase;padding-top:4px;line-height:1.3}
@@ -471,6 +495,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
     <button class="pv-btn" id="pv-draft" onclick="setPoolView('drafttool')" title="Champions each player has played in full-roster games for this mode">Flex</button>
     <button class="pv-btn" id="pv-tracker" onclick="setPoolView('tracker')" title="Team & per-player records + match history for this mode">Tracker</button>
     <button class="pv-btn" id="pv-enemy" onclick="setPoolView('enemy')" title="Running win/loss vs each enemy champion we've faced">Enemy Champs</button>
+    <button class="pv-btn hidden" id="pv-scout" onclick="setPoolView('scout')" title="The team you're drafting against: each player's top champions this season, mastery, win rates, and the champions that counter them">Enemy Team</button>
     <button class="pv-btn" id="pv-picksbans" onclick="setPoolView('picksbans')" title="Our pick & ban counts, per role, for this mode">Picks & Bans</button>
     <button class="pv-btn hidden" id="pv-adampicks" onclick="setPoolView('adampicks')" title="Adam's picks, separated by game mode">Picks</button>
     <button class="pv-btn" id="pv-stats" onclick="setPoolView('stats')" title="Per-player stats (from OP.GG)">Stats</button>
@@ -1632,7 +1657,7 @@ function mergePool(base, learned, nameKey) {
 function setPoolView(v) {
   if (v === 'stats' && typeof refreshStatsErrors === 'function') refreshStatsErrors()   // retry any op.gg misses
   poolView = v
-  const tabs = { 'pv-opgg': 'opgg', 'pv-draft': 'drafttool', 'pv-tracker': 'tracker', 'pv-enemy': 'enemy', 'pv-picksbans': 'picksbans', 'pv-adampicks': 'adampicks', 'pv-stats': 'stats' }
+  const tabs = { 'pv-opgg': 'opgg', 'pv-draft': 'drafttool', 'pv-tracker': 'tracker', 'pv-enemy': 'enemy', 'pv-scout': 'scout', 'pv-picksbans': 'picksbans', 'pv-adampicks': 'adampicks', 'pv-stats': 'stats' }
   for (const id in tabs) { const el = document.getElementById(id); if (el) el.classList.toggle('active', tabs[id] === v) }
   syncPoolTabLabels()
   applyViewLayout()
@@ -1641,7 +1666,7 @@ function setPoolView(v) {
 window.setPoolView = setPoolView
 // Data views (Tracker/Enemy/Picks&Bans/Stats) cover the whole screen — the draft board only
 // matters on the OP.GG / Flex-Ranked5 pool views, so hide it for the data views.
-const DATA_VIEWS = ['tracker', 'enemy', 'picksbans', 'adampicks', 'stats']
+const DATA_VIEWS = ['tracker', 'enemy', 'scout', 'picksbans', 'adampicks', 'stats']
 function applyViewLayout() {
   const hideMain = mainTab !== 'practice' && DATA_VIEWS.includes(poolView)   // practice always shows the board
   const main = document.querySelector('.main')
@@ -1659,7 +1684,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-09-11.scout'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-09-12.enemyteam'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2025,13 +2050,20 @@ async function pollLive() {
 // comfort map (championId -> games/wins/who) used to TARGET-BAN their best champs.
 let _scout = { comfort: {}, players: {}, fetched: new Set() }
 function resetScout() { _scout = { comfort: {}, players: {}, fetched: new Set() } }
-async function scoutEnemy(name, tag) {
-  const key = (name || '').toLowerCase(); if (!key || _scout.fetched.has(key)) return
+async function scoutEnemy(name, tag, force) {
+  const key = (name || '').toLowerCase(); if (!key || (!force && _scout.fetched.has(key))) return
+  const lp = lobbyPlayer(name, tag)                    // the Enemy Team page's record for this player
   _scout.fetched.add(key)
   try {
     const r = await fetch(`/api/scout?name=${encodeURIComponent(name)}&tag=${encodeURIComponent(tag || 'NA1')}`)
     const d = await r.json()
-    if (!d || !d.ok || !Array.isArray(d.pool)) return
+    if (!d || !d.ok || !Array.isArray(d.pool)) {
+      lp.err = 'Not found on op.gg — check the name and tag.'; saveScoutLobby()
+      if (poolView === 'scout') renderRoster()
+      return
+    }
+    lp.tag = tag || lp.tag; lp.pool = d.pool.slice(0, 60); lp.mastery = (d.mastery || []).slice(0, 60); lp.err = null
+    _scoutLobby.at = new Date().toISOString(); saveScoutLobby()
     _scout.players[name] = d.pool.filter(e => (e.games || 0) >= 3)   // per-opponent pool → ban brief
     for (const e of d.pool) {
       if (e.games < 3) continue
@@ -2042,7 +2074,11 @@ async function scoutEnemy(name, tag) {
       if (!m.best || e.games > m.best.games) m.best = { games: e.games, wins: e.wins, who: name }
     }
     render()   // refresh ban suggestions with the new intel
-  } catch { /* companion/op.gg hiccup — ignore */ }
+    if (poolView === 'scout') renderRoster()
+  } catch {
+    lp.err = 'Scout failed — op.gg or the companion was unreachable.'; saveScoutLobby()
+    if (poolView === 'scout') renderRoster()
+  }
 }
 // OPPONENT-BAN BRIEF (coach ask): per scouted opponent, rank their bannable champs by
 // their-mastery × our-threat-history × our-lane-vulnerability. Renders during phase 1 bans.
@@ -2200,8 +2236,154 @@ function scoutFromLive(s) {
   if (!_companionPresent || !s || !s.teams) return
   const enemySide = s.ourSide === 'blue' ? 'red' : 'blue'
   const t = s.teams[enemySide]; if (!t) return
-  for (const p of (t.picks || [])) if (p.name && p.name.length > 2) scoutEnemy(p.name, p.tag)
+  const named = (t.picks || []).filter(p => p.name && p.name.length > 2)
+  if (named.length) {
+    // A lobby that shares nobody with the stored one is a new opponent — start the page fresh.
+    const have = new Set(((_scoutLobby && _scoutLobby.players) || []).map(p => p.name.toLowerCase()))
+    if (!named.some(p => have.has(p.name.toLowerCase()))) _scoutLobby = { at: new Date().toISOString(), source: 'live', players: [] }
+    _scoutLobby.source = 'live'
+    for (const p of named) { const lp = lobbyPlayer(p.name, p.tag); lp.locked = p.championId || null }
+    // Polls run every 1.5s — only persist/re-render when who's there or what they locked changed.
+    const sig = named.map(p => p.name + ':' + (p.championId || 0)).join('|')
+    if (sig !== _scoutLiveSig) { _scoutLiveSig = sig; saveScoutLobby(); if (poolView === 'scout') renderRoster() }
+  }
+  for (const p of named) scoutEnemy(p.name, p.tag)
 }
+// ══ ENEMY TEAM page (Ranked 5's) ═══════════════════════════════════════════════════════════
+// Per opponent: their top champions with THIS SEASON's games + win rate and LIFETIME mastery,
+// and beside each champ the 3-5 champions that beat it — marked when one of ours plays it.
+// Fills itself from champ select (enemy names are visible in Ranked 5's and Clash); before a
+// draft you can paste the names in. The last lobby is kept, so a refresh or board reset doesn't
+// blank the page mid-game.
+const SCOUT_LOBBY_KEY = 'kqf_scout_lobby_v1'
+let _scoutLobby = (() => { try { return JSON.parse(localStorage.getItem(SCOUT_LOBBY_KEY)) || null } catch { return null } })()
+let _scoutSort = (() => { try { return localStorage.getItem('kqf_scout_sort') || 'season' } catch { return 'season' } })()
+let _scoutLiveSig = ''
+function saveScoutLobby() { try { localStorage.setItem(SCOUT_LOBBY_KEY, JSON.stringify(_scoutLobby)) } catch {} }
+function lobbyPlayer(name, tag) {
+  if (!_scoutLobby) _scoutLobby = { at: new Date().toISOString(), source: 'live', players: [] }
+  let p = _scoutLobby.players.find(x => x.name.toLowerCase() === String(name).toLowerCase())
+  if (!p) { p = { name, tag: tag || 'NA1', pool: null, mastery: null, err: null, locked: null }; _scoutLobby.players.push(p) }
+  return p
+}
+// The champions that beat `champId` in lane. Requires a real sample when the data has one
+// (counterGames, from the op.gg pull) so a 12-game 65% fluke never shows up as a counter.
+// Curated lane counters sort first, then by how hard they win the matchup.
+function countersFor(champId, n = 5, role = primaryRole(champId)) {
+  const c = CHAMPS[champId]; if (!c) return []
+  const D = window.OPGG_DATA || {}
+  const wrs = (D.counters || {})[c.name] || {}, gms = (D.counterGames || {})[c.name] || {}
+  const sampled = Object.keys(gms).length > 0
+  const out = []
+  for (const opp in wrs) {
+    const id = NAME_ID[opp], wr = wrs[opp]
+    if (!id || !CHAMPS[id] || !(wr > 51)) continue
+    // Lane-real only: op.gg's matchup list for Draven includes the odd Syndra/Mel that went bot,
+    // which is a statistic, not a counter anyone drafts into an ADC.
+    if (role && !lanesAs(id, role)) continue
+    const games = sampled ? gms[opp] : null
+    if (sampled && !(games >= 40)) continue
+    out.push({ id, wr, games, curated: beatsInLane(id, champId) ? 1 : 0 })
+  }
+  out.sort((a, b) => (b.curated - a.curated) || (b.wr - a.wr))
+  return out.slice(0, n)
+}
+// Which of OUR active players can actually play a champion (3+ games in their pool, or vouched).
+function oursWhoPlay(champId, role) {
+  const who = []
+  for (const p of roster) {
+    if (!p.active || p.adamOnly || p.fill) continue
+    // Only the player who'd actually be in that lane: Adam has Akali games, but he's our ADC,
+    // so Akali is not 'ours' as an answer to a top-lane Urgot.
+    if (role && p.role !== role) continue
+    const inPool = (p.pool || []).some(e => e.championId === champId && (e.games || 0) >= 3)
+    const vouched = role ? !!prefTier(p.name, champId, role) : (!!prefTier(p.name, champId, null) || PREF_ROLE_KEYS.some(r => !!prefTier(p.name, champId, r)))
+    if (inPool || vouched) who.push((p.display || p.name).split(' ')[0])
+  }
+  return who
+}
+function renderScoutTab(el) {
+  el.style.display = 'block'
+  const keepPaste = (document.getElementById('sc-paste') || {}).value || ''
+  const lob = _scoutLobby
+  const ago = iso => { const m = Math.round((Date.now() - Date.parse(iso || 0)) / 60000); return !isFinite(m) ? '' : m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago' }
+  const pts = p => p >= 1e6 ? (p / 1e6).toFixed(1) + 'M' : p >= 1e3 ? Math.round(p / 1e3) + 'k' : String(p || 0)
+  const wrCls = w => w >= 52 ? 'good' : w < 48 ? 'bad' : ''
+  const head = `<div class="ec-title">🕵 Enemy Team <span class="ec-sub">${lob && lob.players.length ? (lob.source === 'live' ? 'from champ select' : 'scouted from pasted names') + ' · ' + ago(lob.at) : 'nobody scouted yet'}</span></div>
+    <div class="sc-controls">
+      <textarea id="sc-paste" placeholder="Paste enemy names as Name#TAG — one per line or comma-separated. During champ select this fills in by itself."></textarea>
+      <button class="pv-btn" onclick="scoutPaste()">Scout</button>
+      <span class="sc-sort">Sort by
+        <button class="pv-btn ${_scoutSort === 'season' ? 'active' : ''}" onclick="setScoutSort('season')">Season games</button>
+        <button class="pv-btn ${_scoutSort === 'mastery' ? 'active' : ''}" onclick="setScoutSort('mastery')">Mastery</button>
+      </span>
+    </div>`
+  if (!lob || !lob.players.length) {
+    el.innerHTML = `<div class="ec-wrap">${head}<div class="empty-msg">No enemy team yet. In a Ranked 5's or Clash champ select their names appear automatically and every player gets scouted — or paste the names above to scout ahead of the draft.</div></div>`
+  } else {
+    const cards = lob.players.map(p => {
+      const opggUrl = `https://www.op.gg/summoners/na/${encodeURIComponent(p.name)}-${encodeURIComponent(p.tag || 'NA1')}`
+      const title = `<div class="sc-card-h"><span class="sc-pname"><a href="${opggUrl}" target="_blank" rel="noopener">${esc(p.name)}<span class="ec-sub">#${esc(p.tag || 'NA1')}</span></a></span>`
+      if (p.err) return `<div class="sc-card">${title}<span class="ec-sub" style="color:#E87A65">${esc(p.err)}</span></div></div>`
+      if (!p.pool) return `<div class="sc-card">${title}<span class="ec-sub">scouting…</span></div></div>`
+      const by = {}
+      for (const e of p.pool) if (CHAMPS[e.championId]) by[e.championId] = { id: e.championId, games: e.games || 0, wins: e.wins || 0, level: 0, points: 0 }
+      for (const m of (p.mastery || [])) {
+        if (!CHAMPS[m.championId]) continue          // skips variant ids (Jade_*) the champ list doesn't carry
+        const r = by[m.championId] = by[m.championId] || { id: m.championId, games: 0, wins: 0, level: 0, points: 0 }
+        r.level = m.level; r.points = m.points
+      }
+      const rows = Object.values(by)
+        .filter(r => _scoutSort === 'mastery' ? r.points > 0 : r.games > 0)
+        .sort((a, b) => _scoutSort === 'mastery' ? (b.points - a.points) || (b.games - a.games) : (b.games - a.games) || (b.points - a.points))
+        .slice(0, 8)
+      const seasonGames = p.pool.reduce((s, e) => s + (e.games || 0), 0)
+      const locked = p.locked && CHAMPS[p.locked] ? ` <span class="sc-lock">🔒 locked ${esc(CHAMPS[p.locked].name)}</span>` : ''
+      const body = rows.map(r => {
+        const c = CHAMPS[r.id], wr = r.games ? Math.round(r.wins / r.games * 100) : null, lane = primaryRole(r.id)
+        const ctr = countersFor(r.id, 5, lane).map(k => {
+          const kc = CHAMPS[k.id], ours = oursWhoPlay(k.id, lane)
+          const tip = `${kc.name} beats ${c.name}: ${k.wr.toFixed(1)}% win rate${k.games ? ' over ' + k.games + ' games' : ''}${ours.length ? ' — ' + ours.join(', ') + ' can play it' : ''}`
+          return `<span class="sc-ctr${ours.length ? ' ours' : ''}" title="${esc(tip)}"><img src="${kc.img}" alt=""/>${Math.round(k.wr)}%${ours.length ? '<i>' + esc(ours[0]) + '</i>' : ''}</span>`
+        }).join('')
+        return `<div class="sc-row${p.locked === r.id ? ' sc-picked' : ''}">
+          <img class="sc-champ" src="${c.img}" alt=""/>
+          <div class="sc-name" title="${esc(c.name)}">${esc(c.name)}${lane ? ` <span class="ec-sub">${(ROLE_LABELS[lane] || lane).toUpperCase()}</span>` : ''}</div>
+          <div class="sc-stat">${r.games ? `<b>${r.games}</b>g · <span class="${wrCls(wr)}">${wr}%</span>` : '<span class="st-pend">not this season</span>'}</div>
+          <div class="sc-mast">${r.points ? `M${r.level} · <b>${pts(r.points)}</b>` : '<span class="st-pend">—</span>'}</div>
+          <div class="sc-counters">${ctr || '<span class="st-pend">no reliable counter data</span>'}</div>
+        </div>`
+      }).join('')
+      return `<div class="sc-card">${title}<span class="ec-sub">${seasonGames} season games · ${Object.keys(by).length} champs</span>${locked}</div>
+        <div class="sc-cols"><span></span><span>Champion</span><span>This season</span><span>Mastery</span><span>Beaten by <span class="ec-sub">(green = our player in that lane plays it)</span></span></div>
+        ${body || '<div class="empty-msg">No champions to show for this sort.</div>'}</div>`
+    }).join('')
+    el.innerHTML = `<div class="ec-wrap">${head}<div class="sc-grid">${cards}</div>
+      <div class="st-note">Season games and win rate come from each player's op.gg this season; mastery is lifetime points. Counters are the champions that beat that pick in lane (op.gg matchups with 40+ games), strongest first — hover one for the exact win rate and sample. A green counter means our player in that lane already plays it. Enemy positions are hidden in Ranked 5's champ select, so each champion is shown in the lane it's usually played.</div></div>`
+  }
+  const ta = document.getElementById('sc-paste'); if (ta && keepPaste) ta.value = keepPaste
+}
+function scoutPaste() {
+  const ta = document.getElementById('sc-paste'); if (!ta) return
+  const entries = ta.value.split(/[\n,]+/).map(x => x.trim()).filter(Boolean).slice(0, 5).map(x => {
+    const i = x.lastIndexOf('#')
+    return i > 0 ? { name: x.slice(0, i).trim(), tag: x.slice(i + 1).trim() || 'NA1' } : { name: x, tag: 'NA1' }
+  }).filter(e => e.name.length > 1)
+  if (!entries.length) return
+  _scoutLobby = { at: new Date().toISOString(), source: 'manual', players: entries.map(e => ({ name: e.name, tag: e.tag, pool: null, mastery: null, err: null, locked: null })) }
+  saveScoutLobby()
+  ta.value = ''
+  renderRoster()
+  for (const e of entries) scoutEnemy(e.name, e.tag, true)
+}
+window.scoutPaste = scoutPaste
+function setScoutSort(v) {
+  _scoutSort = v === 'mastery' ? 'mastery' : 'season'
+  try { localStorage.setItem('kqf_scout_sort', _scoutSort) } catch {}
+  renderRoster()
+}
+window.setScoutSort = setScoutSort
+
 // Comfort/threat of banning champ `cid`: how much the enemy mains it (+ who).
 // Mastery keeps separating well past the point where something is merely 'a main': 600 games
 // on a champion is a different animal from 40, and the old flat cap at 25 games made them
@@ -2570,6 +2752,9 @@ function switchMainTab(tab) {
   document.getElementById('pv-enemy')?.classList.toggle('hidden', adamish)
   document.getElementById('pv-picksbans')?.classList.toggle('hidden', adamish)
   document.getElementById('pv-adampicks')?.classList.toggle('hidden', !adamish)
+  // Enemy Team only exists where enemy names are visible in champ select: Ranked 5's (incl. Clash).
+  document.getElementById('pv-scout')?.classList.toggle('hidden', tab !== 'ranked5')
+  if (tab !== 'ranked5' && poolView === 'scout') poolView = 'tracker'
   if (adamish && (poolView === 'enemy' || poolView === 'picksbans')) poolView = 'tracker'
   if (!adamish && poolView === 'adampicks') poolView = 'opgg'
   const strip = document.getElementById('roster-strip')
@@ -2656,6 +2841,7 @@ function renderRoster() {
   // TRACKER view — games played & win rates from our saved roster games.
   if (poolView === 'tracker') { renderTracker(el); return }
   if (poolView === 'enemy') { renderEnemyTab(el); return }
+  if (poolView === 'scout') { renderScoutTab(el); return }
   if (poolView === 'picksbans') { renderPicksBansTab(el); return }
   if (poolView === 'adampicks') { renderAdamPicksTab(el); return }
   if (poolView === 'stats') { renderStatsTab(el); return }

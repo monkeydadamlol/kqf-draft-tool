@@ -80,6 +80,33 @@ async function playerStats(name, tag) {
   }
   return null;   // not cached, so it retries next time
 }
+// Champion MASTERY (lifetime points + level) from the op.gg mastery page. The champions page
+// only knows THIS SEASON's games, so 'their biggest champ' needs both: someone can have 3M
+// lifetime points on a champ they've barely touched this split, or the reverse.
+function parseMastery(html) {
+  const u = html.replace(/\\"/g, '"');
+  const out = [], seen = new Set();
+  const re = /"champion_id":(\d+),"champion_name":"[^"]*"[^{}]{0,700}?"level":(\d+),"points":(\d+)/g;
+  let m;
+  while ((m = re.exec(u))) {
+    const id = +m[1]; if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ championId: id, level: +m[2], points: +m[3] });
+  }
+  return out.sort((a, b) => b.points - a.points);
+}
+const _masteryCache = {};   // "name#tag" -> { t, list }
+async function scoutMastery(name, tag) {
+  const key = (name + '#' + tag).toLowerCase();
+  const c = _masteryCache[key];
+  if (c && Date.now() - c.t < 30 * 60 * 1000) return c.list;
+  const url = `https://op.gg/summoners/na/${encodeURIComponent(name)}-${encodeURIComponent(tag || 'NA1')}/mastery`;
+  const r = await fetch(url, { headers: SCOUT_UA });
+  if (!r.ok) return null;
+  const list = parseMastery(await r.text());
+  if (list.length) _masteryCache[key] = { t: Date.now(), list };   // only cache success
+  return list;
+}
 const _scoutCache = {};   // "name#tag" -> { t, pool }
 async function scoutSummoner(name, tag) {
   const key = (name + '#' + tag).toLowerCase();
@@ -565,7 +592,11 @@ http.createServer(async (req, res) => {
     const q = new URLSearchParams(req.url.split('?')[1] || '');
     const name = (q.get('name') || '').trim(), tag = (q.get('tag') || 'NA1').trim();
     if (!name) return J(res, 400, { ok: false, error: 'name required' });
-    try { const pool = await scoutSummoner(name, tag); return J(res, 200, { ok: !!pool, name, tag, pool: pool || [] }); }
+    try {
+      // Season pool and lifetime mastery in parallel — one call gives the Enemy Team page both.
+      const [pool, mastery] = await Promise.all([scoutSummoner(name, tag), scoutMastery(name, tag).catch(() => null)]);
+      return J(res, 200, { ok: !!pool, name, tag, pool: pool || [], mastery: mastery || [] });
+    }
     catch (e) { return J(res, 200, { ok: false, error: String(e.message || e), pool: [] }); }
   }
   // Per-player OP.GG stats (games, win rate, KDA, avg K/D/A) for the Stats tab.
