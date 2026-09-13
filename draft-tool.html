@@ -1972,39 +1972,128 @@ async function tagLoss(cause) {
   } catch {}
 }
 window.tagLoss = tagLoss
-// VERDICT CALIBRATION (coach ask): snapshot the end-of-draft call BEFORE the board resets,
-// then attach it to the captured game once it lands — so the tracker can show how often our
-// draft verdicts actually predict the result.
-let _pendingVerdict = null
-function snapshotVerdict() {
-  if (DS[mySide].picks.filter(Boolean).length < 5 || DS[otherSide()].picks.filter(Boolean).length < 5) return
+// ══ §6 VERDICT INSTRUMENTATION + §2 PAYOFF × BRIDGE (Cowork draft-algorithm spec, 2026-09-11) ══
+// The engine's draft calls were never stored, so nobody could tell whether they're any good. The
+// old capture held the call in page memory and made ONE attempt to attach it ten seconds after the
+// game ended — usually before the saved game had landed — so 0 of 39 ranked5 games carried one.
+// Now, at end of draft (all ten picks locked), the call is handed to the COMPANION, which is alive
+// for the whole game and pins it onto the game when it's saved (and keeps it on disk meanwhile).
+//
+// The model scores what actually wins THIS team's games (§1: baron 17-3 vs 2-16; decided after lane):
+//   DraftScore = Payoff × BridgeGate − Risk
+// The weights are a deliberate first pass. Recording every call WITH its parts is what lets them be
+// fitted properly once enough games exist (§7) instead of argued from 36.
+function draftModel(side) {
+  const roles = DS[side].roles || [...ALL_ROLES]
+  const at = r => { const i = roles.indexOf(r); return i >= 0 ? DS[side].picks[i] : null }
+  const ids = DS[side].picks.filter(Boolean)
+  const cc = id => conceptOf(id) || {}
+  const arch = id => String(cc(id).archetype || '')
+  const curve = (id, r) => (laneOutlook(id, r) || {}).curve
+  const has = pred => ids.some(pred)
+  // ── PAYOFF: what the comp is worth at 30+ minutes ──────────────────────────────────────────
+  // objectiveControl is BARON FIRST (setup / contest / deny), SOUL SECOND — Cowork 09-12: 4+ drakes
+  // fell to 9-1 when a game with 4-1 dragon control was lost with baron 0-1.
+  const zone = has(id => cc(id).teamfight === 'zone-control' || POKE.has(id) || /artillery|control/.test(arch(id)))
+  const disengage = has(id => PEEL.has(id) || /enchanter/.test(arch(id)))
+  const burst = has(id => /assassin/.test(arch(id)) || cc(id).teamfight === 'pick' || /burst/.test(String(cc(id).damage || '')))
+  const jg = at('jungle')
+  const smiteDuel = !!jg && damageThreat(jg, 'jungle') >= 0.5
+  const baron = Math.min(1, (zone ? 0.35 : 0) + (disengage ? 0.25 : 0) + (burst ? 0.2 : 0) + (smiteDuel ? 0.2 : 0))
+  const adc = at('adc'), sup = at('support')
+  const botStrength = [[adc, 'adc'], [sup, 'support']].filter(([id]) => id).reduce((s, [id, r]) => s + ((laneOutlook(id, r) || {}).strength || 0), 0)
+  const botEdge = Math.max(0, Math.min(1, 0.5 + botStrength / 4))
+  const jgTempo = !jg ? 0.5 : (['roamer', 'gank-heavy', 'cross-map', 'fast-clear'].includes(cc(jg).tempo) || curve(jg, 'jungle') !== 'scaling') ? 1 : 0.4
+  const soul = Math.min(1, 0.5 * botEdge + 0.5 * jgTempo)
+  const objectiveControl = 0.65 * baron + 0.35 * soul
+  const reliableThreats = ids.filter(id => damageThreat(id) >= 0.55 && cc(id).reliability !== 'boom-bust').length
+  const teamfightFloor = Math.min(1, (reliableThreats / 3) * 0.7 + (has(id => ['aoe-wombo', 'front-to-back'].includes(cc(id).teamfight)) ? 0.3 : 0))
+  const pokeN = ids.filter(id => POKE.has(id) || /artillery/.test(arch(id))).length
+  const tank = has(id => tankiness(id) >= 0.6)
+  const siegeAndDefend = Math.min(1, pokeN * 0.3 + (disengage ? 0.25 : 0) + (tank ? 0.2 : 0) + (has(id => cc(id).sidelane === 'strong') ? 0.25 : 0))
+  const lateN = ids.filter(id => SCALING.has(id) || cc(id).scaling === 'late').length
+  const scalingCeiling = Math.min(1, lateN / 3)
+  const payoff = Math.round(100 * (0.40 * objectiveControl + 0.25 * teamfightFloor + 0.20 * siegeAndDefend + 0.15 * scalingCeiling))
+  // ── BRIDGE GATE: can the comp get TO the part of the game it wins? A multiplier, not a bonus —
+  // a comp can't buy its way out of having no bridge by scaling harder.
+  const early = (id, r) => ['lane-bully', 'early-game'].includes(curve(id, r))
+  const shove = ['top', 'mid', 'adc'].some(r => at(r) && early(at(r), r))
+  const jgContest = !!jg && curve(jg, 'jungle') !== 'scaling' && damageThreat(jg, 'jungle') >= 0.45
+  const roam = [sup, at('mid')].some(id => id && ['roamer', 'cross-map'].includes(cc(id).tempo)) || (!!adc && !!sup && early(adc, 'adc') && early(sup, 'support'))
+  const bridge = [0.5, 0.7, 0.85, 1.0][(shove ? 1 : 0) + (jgContest ? 1 : 0) + (roam ? 1 : 0)]
+  // ── RISK: the specific ways this roster loses ──────────────────────────────────────────────
+  const mid = at('mid')
+  const riskParts = {
+    needsEarlyLead: ids.filter(id => cc(id).scaling === 'early').length >= 3 && lateN <= 1 ? 20 : 0,   // >+3000 leads convert 5-3
+    noObjectiveTools: objectiveControl < 0.25 ? 25 : 0,                                                  // 2-16 with no baron
+    midExecution: mid && (cc(mid).executionCost === 'high' || cc(mid).reliability === 'boom-bust') ? 15 : 0,   // mid behind = 4-11
+  }
+  const risk = riskParts.needsEarlyLead + riskParts.noObjectiveTools + riskParts.midExecution
+  const expectedLength = bridge <= 0.7 && scalingCeiling >= 0.5 ? 'long' : bridge >= 0.85 && scalingCeiling < 0.34 ? 'short' : 'neutral'
+  return { payoff, bridge, risk, score: payoff * bridge - risk, expectedLength,
+    parts: { objectiveControl: +objectiveControl.toFixed(2), baron: +baron.toFixed(2), soul: +soul.toFixed(2),
+      teamfightFloor: +teamfightFloor.toFixed(2), siegeAndDefend: +siegeAndDefend.toFixed(2), scalingCeiling: +scalingCeiling.toFixed(2) },
+    bridgeParts: { shove, jgContest, roam }, riskParts, tools: { zone, disengage, burst, smiteDuel } }
+}
+// The §6 record for the current board (null until both teams have five picks).
+function buildVerdict() {
+  if (DS[mySide].picks.filter(Boolean).length < 5 || DS[otherSide()].picks.filter(Boolean).length < 5) return null
+  const us = draftModel(mySide), them = draftModel(otherSide())
+  const diff = us.score - them.score
+  const laneCalls = {}
+  for (const r of ALL_ROLES) {
+    const o = DS[mySide].picks[(DS[mySide].roles || ALL_ROLES).indexOf(r)]
+    const e = DS[otherSide()].picks[(DS[otherSide()].roles || ALL_ROLES).indexOf(r)]
+    laneCalls[r] = !o || !e ? 0 : (beatsInLane(o, e) && !beatsInLane(e, o)) ? 1 : (beatsInLane(e, o) && !beatsInLane(o, e)) ? -1 : 0
+  }
+  // The previous engine's read travels alongside, so the two can be scored against each other later.
   const p = teamProfile(mySide), e = teamProfile(otherSide())
-  const q = draftQualityScore(p) - draftQualityScore(e)
   const oa = compArchetype(p), ea = compArchetype(e)
-  const style = ARCH_COUNTERS[ea] === oa ? 1 : ARCH_COUNTERS[oa] === ea ? -1 : 0
-  const pts = (q >= 6 ? 1 : q <= -6 ? -1 : 0) + style
-  _pendingVerdict = { call: pts > 0 ? 'favorable' : pts < 0 ? 'unfavorable' : 'even', q, style,
-    fp: DS[mySide].picks.filter(Boolean).map(String).sort().join(','), at: Date.now() }
+  return {
+    call: diff >= 8 ? 'FAVORABLE' : diff <= -8 ? 'UNFAVORABLE' : 'EVEN',
+    confidence: +Math.min(1, Math.abs(diff) / 25).toFixed(2),
+    payoff: us.payoff, bridge: us.bridge, risk: us.risk, laneCalls, expectedLength: us.expectedLength,
+    engine: APP_BUILD, patch: PATCH, at: new Date().toISOString(),
+    detail: {
+      us: { score: +us.score.toFixed(1), parts: us.parts, bridgeParts: us.bridgeParts, riskParts: us.riskParts },
+      them: { score: +them.score.toFixed(1), payoff: them.payoff, bridge: them.bridge, risk: them.risk },
+      legacy: { q: draftQualityScore(p) - draftQualityScore(e), style: ARCH_COUNTERS[ea] === oa ? 1 : ARCH_COUNTERS[oa] === ea ? -1 : 0 },
+    },
+  }
 }
-async function attachPendingVerdict() {
-  const v = _pendingVerdict
-  if (!v || Date.now() - v.at > 30 * 60000) return
-  const d = historyLoad().find(x => (x.mode === 'flex' || x.mode === 'ranked5') && x.gameId != null && !x.verdict
-    && ((x[x.ourSide || 'blue'] || {}).picks || []).map(n => String(NAME_ID[n] || '')).filter(Boolean).sort().join(',') === v.fp)
-  if (!d) return
-  _pendingVerdict = null
+// Plain-language read that leads with payoff and bridge (§5.4).
+function verdictRead(v) {
+  if (!v) return ''
+  const us = draftModel(mySide), t = us.tools
+  const tools = [t.zone && 'zone control', t.disengage && 'disengage', t.burst && 'pick burst', t.smiteDuel && 'a jungler who wins the smite fight'].filter(Boolean)
+  const head = v.call === 'FAVORABLE' ? 'Favourable' : v.call === 'UNFAVORABLE' ? 'Unfavourable' : 'Even'
+  const when = v.expectedLength === 'long' ? ' if it goes long' : v.expectedLength === 'short' ? ' if you close it early' : ''
+  const payoffTxt = tools.length ? `you have baron setup from ${tools.join(', ')}` : 'nothing here sets up or contests baron'
+  const bridgeTxt = v.bridge >= 0.85 ? 'The bridge is solid' : v.bridge <= 0.5
+    ? 'No bridge — this comp has to survive to 30 and nothing here contests the map before then'
+    : 'The bridge is thin' + (!us.bridgeParts.shove ? ': nothing shoves early' : !us.bridgeParts.jgContest ? ': the jungler can’t contest early objectives' : ': no roam or lane-lean toward first drake')
+  return `${head}${when} — ${payoffTxt}. ${bridgeTxt}.`
+}
+let _verdictPostedSig = ''
+async function postVerdictIfReady() {
+  if (!_companionPresent || (mainTab !== 'ranked5' && mainTab !== 'flex')) return
+  const v = buildVerdict(); if (!v) return
+  const fp = DS[mySide].picks.filter(Boolean).map(id => (CHAMPS[id] ? CHAMPS[id].name : '').toLowerCase()).filter(Boolean).sort().join(',')
+  const sig = [fp, v.call, v.payoff, v.bridge, v.risk].join('|')
+  if (sig === _verdictPostedSig) return                     // live polls every 1.5s — only send changes
+  _verdictPostedSig = sig
   try {
-    await fetch('/api/game-note', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gameId: d.gameId, verdict: { call: v.call, q: v.q, style: v.style } }) })
-    mergeLiveDrafts()
-  } catch {}
+    const r = await fetch('/api/pending-verdict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fp, verdict: v }) })
+    if (!r.ok) _verdictPostedSig = ''
+  } catch { _verdictPostedSig = '' }
 }
+window.postVerdictIfReady = postVerdictIfReady
+
 function readyForNextDraft() {
-  snapshotVerdict()                       // grab the draft call BEFORE the board clears
+  postVerdictIfReady()                    // make sure the companion holds the final call before the board clears
   let tries = 0
   const pull = () => { mergeLiveDrafts(); if (++tries < 8) setTimeout(pull, 5000) }   // the save lands a few s after game end
   pull()
-  setTimeout(attachPendingVerdict, 10000) // the capture has landed by then — pin the verdict to it
   setTimeout(maybePromptLossTag, 12000)   // by then the completed game has been mirrored in
   if (typeof resetDraft === 'function') resetDraft()   // clears picks/bans + scouted enemies
   setLiveStatus('✓ game saved · ready for next draft', 'on')
@@ -2030,7 +2119,7 @@ async function pollLive() {
     if (s.me) syncActiveAccount(s.me)
     if (s.active && s.mode) {                            // a live champ select (any tracked bucket)
       if (!_liveInChamp) { _liveInChamp = true; resetScout() }   // a NEW champ select → drop last game's scout intel
-      applyLiveDraft(s); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : s.mode === 'adam' ? 'MonkeyDAdam' : 'Flex') + ' · ' + (s.phase || 'champ select'), 'armed'); scoutFromLive(s)
+      applyLiveDraft(s); postVerdictIfReady(); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : s.mode === 'adam' ? 'MonkeyDAdam' : 'Flex') + ' · ' + (s.phase || 'champ select'), 'armed'); scoutFromLive(s)
     } else if (s.active && !s.mode) {                     // champ select for a mode we don't track (normals/bots/etc.)
       _liveInChamp = false
       setLiveStatus('live ready · ' + (s.queueId ? 'queue ' + s.queueId : 'other mode') + ' — not tracked', 'on')
@@ -6369,7 +6458,10 @@ function renderComp() {
   if (done) {
     const verdict = getDraftVerdict()
     let html = ''
-    if (verdict) html += `<div class="draft-verdict" style="border-color:${verdict.verdictColor}22;color:${verdict.verdictColor}">${verdict.verdict}</div>`
+    // Payoff/bridge read first (§5.4); the older composition read stays underneath it.
+    const _mv = (mainTab === 'ranked5' || mainTab === 'flex') ? buildVerdict() : null
+    if (_mv) html += `<div class="draft-verdict" style="border-color:${_mv.call === 'FAVORABLE' ? 'var(--green)' : _mv.call === 'UNFAVORABLE' ? '#E87A65' : 'var(--gold)'}33;color:${_mv.call === 'FAVORABLE' ? 'var(--green)' : _mv.call === 'UNFAVORABLE' ? '#E87A65' : 'var(--gold)'}">${esc(verdictRead(_mv))} <span class="ec-sub">payoff ${_mv.payoff} · bridge ${_mv.bridge} · risk ${_mv.risk}</span></div>`
+    if (verdict) html += `<div class="draft-verdict" style="border-color:${verdict.verdictColor}22;color:${verdict.verdictColor};opacity:.85">${verdict.verdict}</div>`
     // EXPECTATION MANAGEMENT (coach-video spec): an uphill FINAL draft gets a mindset line —
     // same call the verdict-calibration snapshot uses.
     if (mainTab === 'flex' || mainTab === 'ranked5') {

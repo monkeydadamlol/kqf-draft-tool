@@ -301,7 +301,27 @@ function entryRichness(e) {
   const enemy = (((e[e.ourSide === 'blue' ? 'red' : 'blue'] || {}).picks) || []).filter(Boolean).length;
   return (isRealId(e.gameId) ? 4 : 0) + (bans > 0 ? 2 : 0) + (enemy > 0 ? 1 : 0) + (e.result ? 1 : 0);
 }
+// ── §6 VERDICT INSTRUMENTATION ─────────────────────────────────────────────────────────────
+// The draft engine's end-of-draft call, held here until the game it belongs to is saved. It used
+// to live only in the page and was attached by one attempt ten seconds after the game ended —
+// before the save had usually landed — so 0 of 39 ranked5 games ever carried one. The companion
+// is alive for the whole game, so it holds the call, writes it to disk (a restart mid-game can't
+// lose it), and pins it on save. Matched by our side's five champion names.
+const VERDICT_FILE = path.join(ROOT, 'pending-verdict.json');
+let _pendingVerdict = (() => { try { return JSON.parse(fs.readFileSync(VERDICT_FILE, 'utf8')); } catch { return null; } })();
+const champFp = side => ((side && side.picks) || []).filter(Boolean).map(n => String(n).toLowerCase()).sort().join(',');
+function attachVerdict(entry) {
+  const v = _pendingVerdict;
+  if (!v || !entry || entry.verdict) return false;
+  if (Date.now() - v.at > 4 * 3600e3) return false;                         // a draft from hours ago
+  if (champFp(entry[entry.ourSide || 'blue']) !== v.fp) return false;       // must be THIS draft
+  entry.verdict = v.verdict;
+  _pendingVerdict = null; try { fs.unlinkSync(VERDICT_FILE); } catch {}
+  console.log(`✓ verdict pinned to game ${entry.gameId}: ${entry.verdict.call}`);
+  return true;
+}
 function saveDraftEntry(entry) {
+  attachVerdict(entry);   // pin the end-of-draft call before the game is written
   const all = loadDrafts();
   if (entry.gameId != null && all.some(d => d.gameId === entry.gameId)) return;   // exact gameId already saved
   // Same match from a different source? Keep the richer one (real id / bans / enemy / result).
@@ -530,6 +550,7 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
       const entry = { gameId: gid, date: pg.date, queueId: pg.queueId, mode: rMode,
         ourSide: pg.ourSide, blue: pg.blue, red: pg.red, result: pg.result, partial,
         notes: partial ? 'Recovered from match history (Riot strips Ranked 5s draft — result only)' : 'Auto-saved from match history', live: false };
+      attachVerdict(entry);
       drafts.unshift(entry); byId.set(gid, entry); watch.savedIds.add(gid); dirty = true; changed++;
       console.log(`✓ auto-saved completed game ${gid} (${entry.mode}, ${entry.result}) from match history`);
     }
@@ -692,6 +713,7 @@ http.createServer(async (req, res) => {
     return J(res, 200, { ok: true, companion: COMPANION_BUILD, contract: '/COWORK.md',
       recordedGames: drafts.length, gamesByMode: byMode,
       scheduledPasses: SCHEDULED,   // which periodic passes are actually running (see SCHEDULED)
+      pendingVerdict: !!_pendingVerdict,   // §6: a draft call is waiting for its game to be saved
       clientUp: _lcuOk,             // LCU ANSWERED on the last heal tick (not merely: a lockfile exists)
       lockfile: !!lcuAuth(),        // client files present — can be stale after a crash
       statsPlayers: { flex: Object.keys(st.flex || {}).length, ranked5: Object.keys(st.ranked5 || {}).length }, statsUpdated: st.updated || null,
@@ -808,6 +830,26 @@ http.createServer(async (req, res) => {
     });
     return;
   }
+  // §6: the tool hands over the end-of-draft verdict as soon as all ten picks are locked.
+  if (url === '/api/pending-verdict' && req.method === 'POST') {
+    let body = ''; req.on('data', c => { body += c; if (body.length > 100000) req.destroy(); });
+    req.on('end', () => {
+      try {
+        const p = JSON.parse(body);
+        if (!p || typeof p.fp !== 'string' || !p.fp || !p.verdict || !p.verdict.call) return J(res, 400, { ok: false, error: 'fp and verdict.call required' });
+        _pendingVerdict = { fp: p.fp.toLowerCase(), verdict: p.verdict, at: Date.now() };
+        try { fs.writeFileSync(VERDICT_FILE, JSON.stringify(_pendingVerdict)); } catch {}
+        // If this game was somehow saved first, pin it now rather than waiting for a save that already happened.
+        const drafts = loadDrafts();
+        const e = drafts.find(d => !d.verdict && champFp(d[d.ourSide || 'blue']) === _pendingVerdict.fp && Date.now() - Date.parse(d.date || 0) < 4 * 3600e3);
+        const pinned = !!(e && attachVerdict(e));
+        if (pinned) fs.writeFileSync(DRAFTS_FILE, JSON.stringify(drafts, null, 2));
+        J(res, 200, { ok: true, pinned, call: p.verdict.call });
+      } catch { J(res, 400, { ok: false, error: 'bad payload' }); }
+    });
+    return;
+  }
+  if (url === '/api/pending-verdict' && req.method === 'GET') return J(res, 200, _pendingVerdict || { pending: false });
   // Live refresh progress — the popup shows the pull's latest log line while it runs and can
   // report a FAILURE instantly (e.g. key not activated yet) instead of spinning blind.
   if (url === '/api/refresh-status') {
