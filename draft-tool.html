@@ -1688,7 +1688,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-09-12.enemyteam'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-09-19.audit'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2129,6 +2129,10 @@ async function pollLive() {
       _liveInChamp = false
       setLiveStatus('live ready · ' + (s.queueId ? 'queue ' + s.queueId : 'other mode') + ' — not tracked', 'on')
     } else {
+      // Champ select just closed: hand the final board over NOW, while the game is starting. The
+      // in-select post can miss the last pick if it locks inside a poll gap, and the end-of-game
+      // post needs the page still open 30 minutes later — that's how a game went unrecorded.
+      if (_liveInChamp) postVerdictIfReady()
       _liveInChamp = false
       if (IN_GAME_PHASES.includes(_lastGamePhase) && !IN_GAME_PHASES.includes(phase)) readyForNextDraft()
       else setLiveStatus('live ready · ' + (s.reason || 'waiting'), 'on')
@@ -3292,7 +3296,13 @@ function renderTracker(el) {
   if (mainTab === 'ranked5' || mainTab === 'flex') {
     const vc = { favorable: { w: 0, l: 0 }, even: { w: 0, l: 0 }, unfavorable: { w: 0, l: 0 } }
     let vN = 0
-    for (const g of games) if (g.verdict && vc[g.verdict.call]) { vN++; g.win ? vc[g.verdict.call].w++ : vc[g.verdict.call].l++ }
+    // §6 records the call in UPPERCASE (FAVORABLE/EVEN/UNFAVORABLE); the old snapshot wrote it in
+    // lowercase. Fold the case or the calibration silently counts nothing — which is what it did
+    // once real verdicts finally started landing.
+    for (const g of games) {
+      const call = g.verdict && String(g.verdict.call || '').toLowerCase()
+      if (call && vc[call]) { vN++; g.win ? vc[call].w++ : vc[call].l++ }
+    }
     if (vN >= 2) {
       // Per-call hit rate (coach ask): a "favorable" call HITS when we win; an "unfavorable"
       // call hits when we lose (the read was right even though we lost). "Even" has no hit.
