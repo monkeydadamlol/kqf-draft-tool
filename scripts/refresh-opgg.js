@@ -14,6 +14,10 @@ const path = require('path');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
 const OUT = path.resolve(__dirname, '..', 'champ-data.js');
 const LIMIT = parseInt(process.argv[2] || '0', 10);
+// Rank bracket for ALL op.gg pulls (role meta, counters, synergies). Diamond+ matches the
+// level the roster plays Flex / Ranked 5's at (Diamond-Master) and lines up with itero's
+// DIAMOND+ table. op.gg's default (no tier) is Emerald+.
+const TIER = 'diamond_plus';
 
 const COUNTER_RE = /\{"play":(\d+),"win":(\d+),"win_rate":([\d.]+),"champion":\{"image_url":"[^"]*","name":"([^"]*)","key":"([^"]*)"\}\}/g;
 const SYN_RE = /"play":(\d+),"synergy_position":"([^"]*)","win_rate":([\d.]+),"pick_rate":[\d.]+,"synergy_champion_name":"([^"]*)"/g;
@@ -109,8 +113,8 @@ async function main() {
   let okC = 0, okS = 0, fail = [];
   await mapLimit(champs, 6, async (c) => {
     const [hc, hs] = await Promise.all([
-      getText(`https://op.gg/lol/champions/${c.slug}/counters`),
-      getText(`https://op.gg/lol/champions/${c.slug}/synergies`),
+      getText(`https://op.gg/lol/champions/${c.slug}/counters?tier=${TIER}`),
+      getText(`https://op.gg/lol/champions/${c.slug}/synergies?tier=${TIER}`),
     ]);
     if (hc) { const d = parseCounters(hc); if (Object.keys(d.wr).length) { counters[c.name] = d.wr; counterGames[c.name] = d.games; okC++; } }
     if (hs) { const d = parseSynergy(hs); if (Object.keys(d).length) { synergy[c.name] = d; okS++; } }
@@ -124,7 +128,7 @@ async function main() {
   const ROLES = ['top', 'jungle', 'mid', 'adc', 'support'];
   const STAT_RE = /"name":"([^"]+)","image_url":"[^"]*","positionName":"[^"]+","positionWinRate":([\d.]+),"positionPickRate":([\d.]+),"positionBanRate":[\d.]+,"positionRoleRate":([\d.]+),"positionTierData":\{[^}]*\},"positionTier":(\d+),"positionRank":(\d+)/g;
   for (const role of ROLES) {
-    const h = await getText(`https://op.gg/lol/champions?position=${role}`);
+    const h = await getText(`https://op.gg/lol/champions?position=${role}&tier=${TIER}`);
     if (!h) continue;
     const u = unescapeJson(h); let m; STAT_RE.lastIndex = 0;
     while ((m = STAT_RE.exec(u))) {
@@ -190,7 +194,13 @@ async function main() {
     else console.log(`  ✗ ${mode} stats parse found nothing (page layout change?)`);
   }
 
-  const payload = { v: ver, generated: new Date().toISOString(), counters, counterGames, synergy, stats, itero, pools, modes };
+  // Never overwrite good data with a broken pull (op.gg down / page layout changed): the tool
+  // would silently lose its counters + meta. Keep yesterday's file and fail loudly instead.
+  if (Object.keys(counters).length < 100 || Object.keys(stats).length < 100) {
+    console.log(`✗ pull looks broken (counters:${Object.keys(counters).length} stats:${Object.keys(stats).length}) — keeping the existing champ-data.js`);
+    process.exit(1);
+  }
+  const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counters, counterGames, synergy, stats, itero, pools, modes };
   fs.writeFileSync(OUT, 'window.OPGG_DATA = ' + JSON.stringify(payload) + ';\n');
   console.log(`Done. counters:${okC} synergy:${okS} stats:${Object.keys(stats).length} champs. Failed slugs: ${fail.join(', ') || 'none'}`);
   console.log(`Wrote ${OUT} (${(fs.statSync(OUT).size / 1024).toFixed(0)} KB)`);

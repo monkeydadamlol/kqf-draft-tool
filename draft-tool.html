@@ -976,7 +976,7 @@ const SUBCLASS = {
   // skirmisher — duelists / split
   Yasuo:'skirmisher', Yone:'skirmisher', 'Master Yi':'skirmisher', Fiora:'skirmisher', Jax:'skirmisher',
   Tryndamere:'skirmisher', Riven:'skirmisher', Gwen:'skirmisher', "Bel'Veth":'skirmisher', Viego:'skirmisher',
-  Kayn:'skirmisher', Lillia:'skirmisher', Ambessa:'skirmisher',
+  Kayn:'skirmisher', Lillia:'skirmisher', Ambessa:'skirmisher', Zaahen:'skirmisher',
 }
 // Widen the teamfight-role sets to all champs using SUBCLASS + tags + itero. Called
 // in init() once champ data + NAME_ID + OPGG_DATA are ready. Strictly additive.
@@ -1015,6 +1015,8 @@ const SYN = {
   57:[59,154,120,61],          // Maokai ↔ dive
   59:[61,103,157],             // Jarvan IV ↔ AoE follow-up
   60:[61,103],                 // Elise ↔ early-game snowball mids
+  498:[497,89,412],            // Xayah ↔ Rakan (paired kit) / lockdown engage
+  497:[498,222,21],            // Rakan ↔ Xayah / AoE-follow-up ADCs
 }
 function synergyNames(champId, allyPicks) {
   const list = SYN[champId] || []
@@ -1155,83 +1157,106 @@ function synergyScore(champId, allyPicks) {
   return allyPicks.length ? Math.min(1, synergyNames(champId, allyPicks).length * 0.5) : 0
 }
 
-// ── Current-patch solo-queue data (OP.GG, Emerald+) ─────────────────────────
-// Per champion DISPLAY NAME → { role: [winRate, pickRate|null] }. Drives the
-// patch-meta signal and which roles a champion is currently viable in.
-// Refreshable: re-pull from op.gg/lol/champions?position=<role> on a new patch.
+// ── Current-patch ranked data (OP.GG, Diamond+) ─────────────────────────────
+// Per champion DISPLAY NAME → { role: [winRate, pickRate] }. BACKUP ONLY: the live numbers
+// come from champ-data.js (window.OPGG_DATA.stats), re-pulled daily. This snapshot is used
+// only if that file fails to load. Snapshot: patch 26.23 (ddragon 16.23.1), 2026-12-05.
 // Live patch label. Derived from ddragon at boot (see init) so it can never drift from the
-// game again — the hardcoded value sat at '26.12' while the game was on 16.18. The literal
-// here is only the pre-boot fallback.
-let PATCH = '26.18'
+// game again. The literal here is only the pre-boot fallback.
+let PATCH = '26.23'
 const PATCH_DATA = {
-  // MID
-  Sylas:{mid:[50.71,8.83],jungle:[50.21,null]}, Ahri:{mid:[50.78,10.03]}, Fizz:{mid:[51.74,5.68]},
-  Syndra:{mid:[51.15,7.35]}, Katarina:{mid:[50.99,7.12]}, Xerath:{mid:[51.4,5.26]},
-  Viktor:{mid:[49.97,9.79]}, Hwei:{mid:[51.01,6.14]}, Vladimir:{mid:[51.35,4.69]},
-  'Twisted Fate':{mid:[51.08,5.41]}, Lissandra:{mid:[50.86,5.01]}, Diana:{mid:[50.94,4.3]},
-  Zed:{mid:[49.45,7.41]}, Vex:{mid:[51.81,2.47]}, Malzahar:{mid:[49.8,5.81]},
-  // JUNGLE (pick rate not exposed on the list page → null)
-  Nasus:{jungle:[52.72,null],top:[51.0,null]}, "Rek'Sai":{jungle:[52.68,null]}, Shyvana:{jungle:[51.22,null]},
-  'Wukong':{jungle:[51.56,null],top:[50.5,null]}, "Bel'Veth":{jungle:[51.8,null]}, Warwick:{jungle:[51.52,null]},
-  Briar:{jungle:[50.98,null]}, Rammus:{jungle:[51.44,null]}, Udyr:{jungle:[51.2,null]},
-  Taliyah:{jungle:[51.36,null]}, Zyra:{jungle:[51.34,null],support:[50.5,null]}, Nocturne:{jungle:[50.93,null]},
-  Naafiri:{jungle:[50.35,null],mid:[50.0,null]},
-  // TOP
-  Garen:{top:[51.29,8.2]}, Malphite:{top:[50.97,6.99]}, Ornn:{top:[51.48,4.17]}, Shen:{top:[51.35,3.79]},
-  Sett:{top:[50.81,4.87]}, Aatrox:{top:[50.16,6.65]}, Gangplank:{top:[50.44,5.44]}, Kayle:{top:[51.7,2.64]},
-  Sion:{top:[50.33,5.75]}, Jax:{top:[50.1,5.87]}, Darius:{top:[49.87,6.68],jungle:[51.19,null]},
-  Yone:{top:[49.82,6.84],mid:[49.8,null]}, Tryndamere:{top:[51.12,3.13]}, Teemo:{top:[50.44,4.25]},
-  Olaf:{top:[51.35,2.56],jungle:[51.0,null]}, Urgot:{top:[51.43,2.41]}, Singed:{top:[51.27,2.54]},
-  Irelia:{top:[50.05,4.31],mid:[49.5,null]},
-  // ADC
-  Senna:{adc:[54.61,18.77],support:[51.8,6.92]}, Jinx:{adc:[51.38,11.39]}, Ashe:{adc:[50.52,11.38]},
-  Caitlyn:{adc:[48.88,15.27]}, Jhin:{adc:[48.99,14.96]}, Seraphine:{adc:[53.62,1.67],support:[51.39,10.9]},
-  Tristana:{adc:[50.45,6.5]}, Brand:{adc:[51.75,2.94],support:[50.5,null]}, Twitch:{adc:[50.53,4.85]},
-  Smolder:{adc:[49.58,6.33]}, Ezreal:{adc:[47.19,16.43]}, Xayah:{adc:[50.96,3.63]},
-  "Kai'Sa":{adc:[48.07,12.04]}, Lucian:{adc:[48.98,8.06]}, Lux:{adc:[53.83,0.81],support:[51.0,null]},
-  // SUPPORT
-  Thresh:{support:[51.67,13.57]}, Leona:{support:[51.69,7.86]}, Nautilus:{support:[49.97,10.75]},
-  Bard:{support:[50.71,7.51]}, Braum:{support:[51.56,4.61]}, Rell:{support:[51.51,3.67]},
-  Soraka:{support:[50.89,5.01]}, Pyke:{support:[49.93,6.87]}, Blitzcrank:{support:[50.46,5.71]},
-  Milio:{support:[50.24,6.13]}, Nami:{support:[49.5,8.2]}, Lulu:{support:[49.27,8.82]}, Janna:{support:[51.14,3.52]},
-  // Added coverage — op.gg Emerald+ 26.12 (pulled 2026-06-18)
-  'Dr. Mundo':{top:[50.42,3.7],jungle:[51.0,null]}, Illaoi:{top:[51.08,2.6]},
-  Graves:{jungle:[49.56,11.7]}, 'Master Yi':{jungle:[50.34,6.19]}, Shaco:{jungle:[50.43,4.48],support:[50.0,null]},
-  Kayn:{jungle:[50.04,7.57]}, Viego:{jungle:[49.24,9.64]}, Talon:{jungle:[50.14,5.12],mid:[49.5,null]},
-  Ekko:{mid:[50.59,3.25],jungle:[50.0,null]}, Veigar:{mid:[50.73,3.32],support:[50.0,null]},
-  Akali:{mid:[49.26,5.99],top:[49.0,null]},
-  'Miss Fortune':{adc:[49.33,6.1],support:[50.0,null]}, Vayne:{adc:[49.38,5.09],top:[49.0,null]},
-  Samira:{adc:[49.7,4.52]}, Sivir:{adc:[49.69,4.61]},
-  Taric:{support:[52.63,1.28]}, "Vel'Koz":{support:[50.38,3.76],mid:[49.5,null]},
-  Rakan:{support:[50.37,3.73]}, Zilean:{support:[50.96,2.7]}, Karma:{support:[49.15,8.19],mid:[49.0,null]},
+  Aatrox:{top:[49.8,6.54]}, Ahri:{mid:[51.14,10.96]}, Akali:{top:[49.23,3.58],mid:[48.58,7.12]},
+  Akshan:{mid:[50.94,2.63]}, Alistar:{support:[51.23,8.13]}, Ambessa:{top:[48.23,4.95],jungle:[46.52,0.96]},
+  Amumu:{jungle:[48.84,1.31],support:[51.5,0.68]}, Anivia:{top:[51.96,0.88],mid:[50.57,2.28]}, Annie:{mid:[52.01,2.97]},
+  Aphelios:{adc:[49.66,6.2]}, Ashe:{adc:[49.68,4.9]}, 'Aurelion Sol':{mid:[51.55,1.67],adc:[53.72,0.85]},
+  Aurora:{top:[50.54,0.81],mid:[50.82,2.92]}, Azir:{mid:[47.87,2.64]}, Bard:{support:[49.46,5.35]},
+  "Bel'Veth":{jungle:[51.04,2.78]}, Blitzcrank:{support:[51.07,7.87]}, Brand:{support:[48.17,1.37]},
+  Braum:{support:[51.47,5.34]}, Briar:{jungle:[50.49,3.28]}, Caitlyn:{adc:[48.27,8.89]},
+  Camille:{top:[51.33,5.58],support:[47.06,1.48]}, Cassiopeia:{top:[50.35,0.52],mid:[48.22,1.49]}, "Cho'Gath":{top:[50.12,2.66],jungle:[51.01,4.4]},
+  Corki:{adc:[50.35,7.05]}, Darius:{top:[51.3,6.6]}, Diana:{jungle:[49.66,3.01],mid:[50.36,3.04]},
+  'Dr. Mundo':{top:[49.72,3.52],jungle:[50.18,1.22]}, Draven:{adc:[50.55,4.03]}, Ekko:{jungle:[50.62,4.62],mid:[51.88,5.69]},
+  Elise:{jungle:[51.14,3.22],support:[50.63,1.02]}, Evelynn:{jungle:[50.18,2.89]}, Ezreal:{mid:[43.1,3.86],adc:[46.67,18.6]},
+  Fiddlesticks:{jungle:[50.73,1.71]}, Fiora:{top:[50.9,4.52]}, Fizz:{mid:[50.56,3.92]},
+  Galio:{mid:[50.72,5.26],support:[51.67,1.31]}, Gangplank:{top:[51.16,4.91]}, Garen:{top:[49.95,5.92]},
+  Gnar:{top:[48.84,4.77]}, Gragas:{top:[50.51,2.65],jungle:[50.38,0.78]}, Graves:{jungle:[49.49,7.77]},
+  Gwen:{top:[49.99,3.17],jungle:[50.41,1.17]}, Hecarim:{jungle:[50.46,6]}, Heimerdinger:{top:[49.19,0.98]},
+  Hwei:{mid:[50.83,3.77],adc:[53,1.15]}, Illaoi:{top:[49.76,2.17]}, Irelia:{top:[50.13,4.68],mid:[48.51,2.35]},
+  Ivern:{jungle:[52.15,1.22]}, Janna:{support:[51.19,5.24]}, 'Jarvan IV':{jungle:[50.16,8.68]},
+  Jax:{top:[49.37,6.75]}, Jayce:{top:[47.98,6.39],jungle:[44.94,4.91]}, Jhin:{adc:[49.82,19.7]},
+  Jinx:{adc:[50.35,8.75]}, "K'Sante":{top:[47.13,5]}, "Kai'Sa":{adc:[49.67,22.02]},
+  Kalista:{adc:[49.59,4.25]}, Karma:{support:[48.47,8.96]}, Karthus:{jungle:[48.89,1.54],adc:[53.48,0.89]},
+  Kassadin:{mid:[50.16,3.91]}, Katarina:{mid:[51.54,5.93]}, Kayle:{top:[51.22,2.59],mid:[50.47,0.66]},
+  Kayn:{jungle:[49.75,5.27]}, Kennen:{top:[50.46,2.09]}, "Kha'Zix":{jungle:[49.94,6.07]},
+  Kindred:{jungle:[51.47,2.95]}, Kled:{top:[51.69,1.93]}, "Kog'Maw":{mid:[51.39,0.55],adc:[51.98,2.35]},
+  LeBlanc:{mid:[49.7,4.65]}, 'Lee Sin':{jungle:[48.66,13.64]}, Leona:{support:[51.32,8.17]},
+  Lillia:{jungle:[51.37,4.61]}, Lissandra:{mid:[50.83,5.27]}, Locke:{mid:[49.45,5.49]},
+  Lucian:{adc:[49.07,7.94]}, Lulu:{support:[49.4,13]}, Lux:{mid:[50.12,3.42],support:[48.86,4.28]},
+  Malphite:{top:[50.84,6.78]}, Malzahar:{mid:[49.15,3.63]}, Maokai:{top:[49.66,0.54],jungle:[50.47,0.53],support:[51.05,1.73]},
+  'Master Yi':{jungle:[49.25,4.22]}, Mel:{mid:[49.46,1.81],adc:[50.81,1.32]}, Milio:{support:[49.66,5.82]},
+  'Miss Fortune':{adc:[50.02,5.56]}, Mordekaiser:{top:[49.68,4.2]}, Morgana:{support:[49.12,2.94]},
+  Naafiri:{jungle:[49.77,4.93]}, Nami:{support:[50.54,11.14]}, Nasus:{top:[49.9,2.65]},
+  Nautilus:{support:[49.17,11.64]}, Neeko:{support:[49.25,2.11]}, Nidalee:{jungle:[51.58,3.19]},
+  Nilah:{adc:[51.72,0.95]}, Nocturne:{jungle:[47.91,3.44]}, 'Nunu & Willump':{jungle:[51.38,2.16]},
+  Olaf:{top:[50.45,3.73]}, Orianna:{mid:[48.31,5.03]}, Ornn:{top:[51.22,4.19]},
+  Pantheon:{top:[50.46,3.49],support:[48.18,2.94]}, Poppy:{top:[51.78,1.12],support:[50.84,1.79]}, Pyke:{support:[49.93,5.63]},
+  Qiyana:{jungle:[47.61,6.21],mid:[50.07,2.17]}, Quinn:{top:[52.04,0.98],jungle:[49.21,0.78]}, Rakan:{support:[51.15,5.67]},
+  Rammus:{jungle:[51.47,1.06]}, "Rek'Sai":{jungle:[52.07,1.83]}, Rell:{support:[52.08,4.7]},
+  'Renata Glasc':{support:[50.29,2.15]}, Renekton:{top:[49.27,6.32]}, Rengar:{jungle:[49.11,4.42]},
+  Riven:{top:[49.88,2.66],mid:[53.2,0.77]}, Rumble:{top:[47.42,1.7]}, Ryze:{top:[50.31,0.56],mid:[46.43,1.76]},
+  Samira:{adc:[50.17,3.02]}, Sejuani:{jungle:[50.32,1.96]}, Senna:{support:[51.05,5.64]},
+  Seraphine:{support:[50.11,6.14]}, Sett:{top:[49.88,4.39]}, Shaco:{jungle:[51.67,3.8],support:[47.43,0.97]},
+  Shen:{top:[51.03,3.61]}, Shyvana:{jungle:[50.41,3.15]}, Singed:{top:[51.64,2.34]},
+  Sion:{top:[49.98,3.81],jungle:[52.08,1.14]}, Sivir:{adc:[50.41,4.53]}, Skarner:{jungle:[51.29,1.36]},
+  Smolder:{adc:[49.87,4.68]}, Sona:{support:[51.37,4.83]}, Soraka:{support:[50.31,4.52]},
+  Swain:{mid:[51.45,0.72],adc:[52.91,1.18],support:[48.32,2.21]}, Sylas:{jungle:[49.53,6.12],mid:[48.19,6.59]}, Syndra:{mid:[48.48,7.68]},
+  'Tahm Kench':{top:[49.25,1.29],support:[49.1,1.63]}, Taliyah:{jungle:[50.73,3.67],mid:[50.3,3]}, Talon:{jungle:[50.33,5.98],mid:[50.87,1.8]},
+  Taric:{support:[52.44,1.17]}, Teemo:{top:[50.61,2.77]}, Thresh:{support:[51.03,13.07]},
+  Tristana:{adc:[50.03,4.9]}, Trundle:{top:[48.56,1.32],jungle:[50.5,0.63]}, Tryndamere:{top:[50.86,2.57]},
+  'Twisted Fate':{mid:[50.66,7.47]}, Twitch:{adc:[50.89,4.82]}, Udyr:{top:[48.13,0.56],jungle:[50.97,1.74]},
+  Urgot:{top:[50.73,2.16]}, Varus:{adc:[49.29,3.01]}, Vayne:{top:[48.65,1.66],adc:[48.62,2.94]},
+  Veigar:{mid:[49.85,2.46],adc:[52.45,0.95]}, "Vel'Koz":{mid:[51.9,1.28],adc:[53.75,1.29],support:[50.23,2.92]}, Vex:{mid:[51.74,2.34]},
+  Vi:{jungle:[49,5.13]}, Viego:{jungle:[49.65,7.91]}, Viktor:{mid:[49.17,7.97],adc:[51.94,1.51]},
+  Vladimir:{top:[49.54,1.31],mid:[51.07,3.94]}, Volibear:{top:[48.47,3.04],jungle:[49.59,0.66]}, Warwick:{top:[51.72,1.36],jungle:[49.8,1.9]},
+  Wukong:{jungle:[51.08,6.67]}, Xayah:{adc:[51.22,9.53]}, Xerath:{mid:[50.45,3.85],support:[47.31,1.96]},
+  'Xin Zhao':{jungle:[49.95,2.79]}, Yasuo:{top:[48.66,2.93],mid:[49.25,6.97],adc:[51.74,1.95]}, Yone:{top:[49.19,7.02],mid:[49.56,6.78]},
+  Yorick:{top:[47.91,2.24]}, Yunara:{adc:[49.43,11.23]}, Yuumi:{support:[47.08,5.58]},
+  Zaahen:{top:[50.44,3.85],jungle:[51.35,1.44]}, Zac:{jungle:[51.08,2.67]}, Zed:{jungle:[46.92,2.48],mid:[49.38,7.33]},
+  Zeri:{adc:[50.89,5.62]}, Ziggs:{mid:[50.45,0.56],adc:[50.7,2.35]}, Zilean:{support:[51.55,3.19]},
+  Zoe:{mid:[51.12,3.26],support:[47.87,0.98]}, Zyra:{jungle:[51.79,2.29],support:[50.04,2.02]},
 }
 
 // ── Pro draft priority — real tournament pick/ban data (internal signal only) ─
-// Aggregated across LCK 2026 R2MSI + LPL 2026 Split 2 Playoffs + LEC 2026 Spring
-// Playoffs (gol.gg, pulled 2026-06-18). {p:picks, b:bans}. Presence (p+b) = how
-// contested a champion is; high bans = flexible/high-impact picks teams refuse to
-// leave open. Used to weight suggestions; NOT shown in the UI. Refresh each split.
+// Worlds 2026 Main Event (gol.gg, 76 games, Oct–Nov 2026; pulled 2026-12-05) — the most
+// recent top-level pro data (it's the offseason). {p:picks, b:bans}; champs with 3+
+// presence. Presence (p+b) = how contested a champion is; high bans = flexible /
+// high-impact picks teams refuse to leave open. Worlds used Fearless draft, which slightly
+// inflates deep-pool champs. Used to weight suggestions; NOT shown in the UI.
+// Refresh when the 2027 splits start (LCK / LPL / LEC / LCS).
 const PRO = {
-  Varus:{p:14,b:81}, Orianna:{p:11,b:79}, Nocturne:{p:10,b:73}, Karma:{p:16,b:49},
-  Cassiopeia:{p:21,b:44}, Bard:{p:20,b:40}, 'Jarvan IV':{p:20,b:39}, Nautilus:{p:20,b:35},
-  Vayne:{p:6,b:39}, Akali:{p:14,b:31}, Naafiri:{p:22,b:27}, Rumble:{p:21,b:26},
-  Caitlyn:{p:21,b:24}, Pantheon:{p:10,b:23}, Vi:{p:19,b:23}, Gnar:{p:10,b:21},
-  Annie:{p:24,b:20}, Lucian:{p:17,b:19}, Ashe:{p:24,b:18}, Wukong:{p:21,b:17},
-  Seraphine:{p:23,b:16}, Ezreal:{p:24,b:16}, Olaf:{p:10,b:15}, 'Xin Zhao':{p:21,b:14},
-  'Lee Sin':{p:25,b:13}, LeBlanc:{p:3,b:13}, 'Twisted Fate':{p:14,b:13}, Ryze:{p:27,b:12},
-  Sion:{p:26,b:11}, Trundle:{p:19,b:11}, Yone:{p:5,b:11}, Lulu:{p:23,b:10},
-  Anivia:{p:12,b:9}, Jayce:{p:19,b:9}, Azir:{p:5,b:9}, Skarner:{p:12,b:8},
-  Poppy:{p:6,b:8}, Ambessa:{p:14,b:7}, Viktor:{p:11,b:7}, Sivir:{p:13,b:7},
-  Aurora:{p:15,b:6}, Milio:{p:16,b:6}, Jhin:{p:12,b:6}, Ahri:{p:17,b:5},
-  'Miss Fortune':{p:11,b:5}, Mel:{p:6,b:5}, Jax:{p:5,b:5}, Renekton:{p:17,b:4},
-  "K'Sante":{p:16,b:4}, Neeko:{p:17,b:4}, Rakan:{p:16,b:4}, Shen:{p:12,b:4},
-  Galio:{p:9,b:4}, Maokai:{p:7,b:4}, Yorick:{p:6,b:4}, Nami:{p:17,b:3},
-  Corki:{p:14,b:3}, Alistar:{p:9,b:3}, Camille:{p:5,b:3}, Taliyah:{p:9,b:2},
-  Xayah:{p:13,b:2}, Ziggs:{p:6,b:2}, Senna:{p:6,b:2},
+  Nocturne:{p:17,b:48}, Vi:{p:12,b:50}, 'Renata Glasc':{p:15,b:47}, Cassiopeia:{p:14,b:39},
+  Qiyana:{p:18,b:33}, Syndra:{p:19,b:28}, Olaf:{p:15,b:29}, 'Jarvan IV':{p:20,b:22},
+  Orianna:{p:22,b:20}, Ezreal:{p:24,b:18}, Jayce:{p:11,b:30}, 'Lee Sin':{p:25,b:16},
+  Akali:{p:12,b:28}, Locke:{p:11,b:28}, Rumble:{p:20,b:19}, Nautilus:{p:22,b:15},
+  Lulu:{p:17,b:19}, Galio:{p:11,b:20}, "K'Sante":{p:18,b:13}, Wukong:{p:12,b:16},
+  Jhin:{p:18,b:10}, Ambessa:{p:20,b:8}, Seraphine:{p:13,b:14}, Alistar:{p:22,b:4},
+  Pantheon:{p:16,b:8}, Viktor:{p:15,b:8}, Renekton:{p:7,b:14}, Camille:{p:10,b:10},
+  Lucian:{p:12,b:6}, Yunara:{p:15,b:2}, Kalista:{p:15,b:2}, "Kai'Sa":{p:10,b:6},
+  Karma:{p:14,b:2}, Caitlyn:{p:7,b:8}, Gnar:{p:12,b:3}, Trundle:{p:8,b:6},
+  Taliyah:{p:10,b:4}, Ashe:{p:12,b:2}, Jax:{p:5,b:7}, Anivia:{p:7,b:5},
+  Skarner:{p:4,b:7}, Sylas:{p:4,b:7}, 'Xin Zhao':{p:6,b:5}, Corki:{p:8,b:3},
+  Rakan:{p:10,b:1}, Ahri:{p:5,b:5}, Annie:{p:6,b:4}, Xayah:{p:8,b:2},
+  Milio:{p:10,b:0}, Naafiri:{p:5,b:4}, Ryze:{p:5,b:4}, Ornn:{p:8,b:1},
+  LeBlanc:{p:5,b:3}, Sivir:{p:2,b:5}, Vayne:{p:3,b:4}, Leona:{p:5,b:2},
+  Aurora:{p:6,b:1}, Tristana:{p:7,b:0}, Poppy:{p:2,b:4}, Maokai:{p:3,b:3},
+  Zeri:{p:3,b:3}, Shen:{p:5,b:1}, 'Twisted Fate':{p:1,b:4}, Gwen:{p:3,b:2},
+  Draven:{p:0,b:4}, Bard:{p:1,b:3}, Yone:{p:2,b:2}, Kled:{p:3,b:1},
+  Ziggs:{p:3,b:1}, Neeko:{p:4,b:0}, Nami:{p:4,b:0}, Aphelios:{p:2,b:1},
+  Lissandra:{p:2,b:1}, Sejuani:{p:3,b:0}, 'Miss Fortune':{p:3,b:0}, Yuumi:{p:3,b:0},
+  Rell:{p:3,b:0},
 }
 const TAG_TO_ROLE = { Marksman:'adc', Support:'support', Mage:'mid', Assassin:'mid', Fighter:'top', Tank:'top' }
 const ALL_ROLES = ['top','jungle','mid','adc','support']
-// Authoritative champion roles (primary first), patch 26.12 — sourced from the
+// Authoritative champion roles (primary first), patch 26.23 — sourced from the
 // LoL wiki + per-role tier lists (u.gg / op.gg / mobalytics / dpm.lol). This is
 // the source of truth for which roles a champion plays; tags are only a fallback
 // for any champion not listed here. Keyed by Data Dragon display name.
@@ -1256,7 +1281,7 @@ const CHAMPION_ROLES = {
   "Kai'Sa":['adc'], Kalista:['adc'], Karma:['support','mid'], Karthus:['jungle','mid'],
   Kassadin:['mid'], Katarina:['mid'], Kayle:['top'], Kayn:['jungle'], Kennen:['top','mid'],
   "Kha'Zix":['jungle'], Kindred:['jungle'], Kled:['top'], "Kog'Maw":['adc'], "K'Sante":['top'],
-  LeBlanc:['mid'], "Lee Sin":['jungle'], Leona:['support'], Lillia:['jungle'], Lissandra:['mid'],
+  LeBlanc:['mid'], "Lee Sin":['jungle'], Locke:['mid'], Leona:['support'], Lillia:['jungle'], Lissandra:['mid'],
   Lucian:['adc','mid'], Lulu:['support'], Lux:['support','mid'],
   Malphite:['top','support'], Malzahar:['mid'], Maokai:['support','top','jungle'],
   "Master Yi":['jungle'], Mel:['mid','support'], Milio:['support'], "Miss Fortune":['adc','support'],
@@ -1284,8 +1309,8 @@ const CHAMPION_ROLES = {
   Volibear:['jungle','top'],
   Warwick:['jungle','top'], Wukong:['jungle','top'],
   Xayah:['adc'], Xerath:['support','mid'], "Xin Zhao":['jungle'],
-  Yasuo:['mid','top'], Yone:['top','mid'], Yorick:['top'], Yuumi:['support'],
-  Zac:['jungle','top'], Zed:['mid'], Zeri:['adc'], Ziggs:['mid','adc'], Zilean:['support','mid'],
+  Yasuo:['mid','top'], Yone:['top','mid'], Yorick:['top'], Yuumi:['support'], Yunara:['adc'],
+  Zaahen:['top','jungle'], Zac:['jungle','top'], Zed:['mid'], Zeri:['adc'], Ziggs:['mid','adc'], Zilean:['support','mid'],
   Zoe:['mid'], Zyra:['support','jungle'],
 }
 
@@ -1688,7 +1713,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-09-19.audit'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-05.patch26.23'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`

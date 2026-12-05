@@ -286,6 +286,24 @@ const SCHEDULED = [];
 // restarting client, so lockfile-presence alone reported clientUp:true while every LCU call
 // failed — which reads as 'the client was up, so the heal had its chance' when it never did.
 let _lcuOk = false;
+// Daily op.gg meta refresh for the LOCAL champ-data.js (see the 'meta-data' pass).
+let _metaRefreshing = false;
+function refreshMetaIfStale() {
+  if (_metaRefreshing) return;
+  const file = path.join(ROOT, 'champ-data.js');
+  let ageH = Infinity;
+  try { ageH = (Date.now() - fs.statSync(file).mtimeMs) / 3600000; } catch {}
+  if (ageH < 20) return;
+  _metaRefreshing = true;
+  console.log(`↻ champ-data.js is ${isFinite(ageH) ? Math.round(ageH) + 'h' : 'missing'} old — re-pulling op.gg meta…`);
+  const logFd = fs.openSync(path.join(ROOT, 'refresh-opgg.log'), 'w');
+  const child = spawn(process.execPath, ['scripts/refresh-opgg.js'], { cwd: ROOT, stdio: ['ignore', logFd, logFd], windowsHide: true });
+  child.on('exit', (code) => {
+    _metaRefreshing = false;
+    try { fs.closeSync(logFd); } catch {}
+    console.log(code === 0 ? '✓ op.gg meta refreshed (reload the tool to use it)' : `✗ op.gg meta refresh failed (code ${code}) — see refresh-opgg.log; kept the old data`);
+  });
+}
 
 function loadDrafts() { try { return JSON.parse(fs.readFileSync(DRAFTS_FILE, 'utf8')) || []; } catch { return []; } }
 // Fingerprint a game so the SAME match dedupes across sources — a live capture (real Riot gameId)
@@ -942,9 +960,15 @@ http.createServer(async (req, res) => {
         catch { _lcuOk = false; }
         if (_lcuOk) await reconcileMatchHistory(a, true);
       } },
+    // The GitHub Action refreshes champ-data.js on GitHub, but this local copy is what the tool
+    // actually reads — and nothing pulled it, so it sat on Sep 12 data for three months. Re-pull
+    // op.gg here whenever the file is over a day old. Output → refresh-opgg.log (gitignored).
+    { name: 'meta-data', every: 3600000, does: 're-pulls op.gg meta / counters / synergies into champ-data.js when it is over 20h old',
+      fn: refreshMetaIfStale },
   ];
   SCHEDULED.length = 0;
   for (const p of PASSES) { setInterval(p.fn, p.every); SCHEDULED.push({ name: p.name, everyMs: p.every, does: p.does }); }
   await PASSES[1].fn();   // heal immediately too, don't wait a minute
+  refreshMetaIfStale();   // and check the meta data at startup (runs in the background)
   console.log('scheduled passes: ' + SCHEDULED.map(p => `${p.name} (every ${p.everyMs / 1000}s)`).join(' · '));
 });
