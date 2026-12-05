@@ -83,14 +83,18 @@ function parseCounters(html) {
   while ((m = COUNTER_RE.exec(u))) { wr[m[4]] = +m[3]; games[m[4]] = +m[1]; }
   return { wr, games };
 }
+// Returns { wr: {partner: %}, pos: {POSITION: {partner: [wr %, games]}} }. op.gg lists the
+// top ~10 partners per position; keeping the POSITION matters because "Jinx + Ahri" on that
+// page is Jinx with a MID Ahri, not an Ahri support — the old flat map mixed the two up.
 function parseSynergy(html) {
   const u = unescapeJson(html);
-  const out = {}; let m; SYN_RE.lastIndex = 0;
+  const out = {}, pos = {}; let m; SYN_RE.lastIndex = 0;
   while ((m = SYN_RE.exec(u))) {
     let wr = +m[3]; if (wr <= 1) wr = +(wr * 100).toFixed(2);   // fractions -> %
     out[m[4]] = wr;
+    (pos[m[2]] = pos[m[2]] || {})[m[4]] = [wr, +m[1]];
   }
-  return out;
+  return { wr: out, pos };
 }
 
 async function mapLimit(items, n, fn) {
@@ -109,7 +113,7 @@ async function main() {
   if (LIMIT) champs = champs.slice(0, LIMIT);
   console.log(`Pulling ${champs.length} champions from op.gg ...`);
 
-  const counters = {}, counterGames = {}, synergy = {};
+  const counters = {}, counterGames = {}, synergy = {}, synergyPos = {};
   let okC = 0, okS = 0, fail = [];
   await mapLimit(champs, 6, async (c) => {
     const [hc, hs] = await Promise.all([
@@ -117,7 +121,7 @@ async function main() {
       getText(`https://op.gg/lol/champions/${c.slug}/synergies?tier=${TIER}`),
     ]);
     if (hc) { const d = parseCounters(hc); if (Object.keys(d.wr).length) { counters[c.name] = d.wr; counterGames[c.name] = d.games; okC++; } }
-    if (hs) { const d = parseSynergy(hs); if (Object.keys(d).length) { synergy[c.name] = d; okS++; } }
+    if (hs) { const d = parseSynergy(hs); if (Object.keys(d.wr).length) { synergy[c.name] = d.wr; synergyPos[c.name] = d.pos; okS++; } }
     if (!hc && !hs) fail.push(c.slug);
   });
 
@@ -194,13 +198,55 @@ async function main() {
     else console.log(`  ✗ ${mode} stats parse found nothing (page layout change?)`);
   }
 
+  // ── Patch notes: which champions Riot changed THIS patch (buff / nerf / changed). Win-rate
+  // stats take days to catch up after a patch, so the tool flags these in the meantime.
+  // ddragon 16.N = patch 26.N. firstSeen = when this pull first saw the patch (≈ patch day).
+  let patchNotes = null;
+  try {
+    const patch = '26.' + ver.split('.')[1];
+    let prev = null;
+    try {
+      const old = fs.readFileSync(OUT, 'utf8');
+      prev = JSON.parse(old.slice(old.indexOf('{'), old.lastIndexOf('}') + 1)).patchNotes || null;
+    } catch {}
+    const h = await getText(`https://www.leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-${patch.replace('.', '-')}-notes/`);
+    if (h) {
+      // Summoner's Rift changes only: stop at the ARAM / Arena section headings.
+      const cut = h.search(/<h2[^>]*>\s*(ARAM|Arena)/);
+      const sr = cut > 0 ? h.slice(0, cut) : h;
+      const names = new Set(champs.map(c => c.name));
+      const changes = {};
+      const re = /<h3[^>]*class="[^"]*change-title[^"]*"[^>]*>([\s\S]*?)<\/h3>/g; let mm;
+      while ((mm = re.exec(sr))) {
+        const name = mm[1].replace(/<[^>]+>/g, '').replace(/&#x27;|&#39;/g, "'").trim();
+        if (!names.has(name)) continue;
+        // Riot's designer blurb (before the first ability line) says the intent in plain words.
+        let blurb = sr.slice(re.lastIndex, re.lastIndex + 900).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').toLowerCase();
+        const stop = blurb.search(/\b(passive|q|w|e|r) - |base stats/);
+        if (stop > 40) blurb = blurb.slice(0, stop);
+        // Down-tuning phrases win: blurbs for nerfs often mention old buffs ("as the buffs settled").
+        const nerf = /too (high|strong|dominant|available|oppressive|much)|still (a bit )?(too )?strong|less oppressive|tamp(ing)? down|tapping \w+ down|ton(e|ing) down|tuning down|more costly|overperform|bring \w+ down|reining/.test(blurb);
+        const buff = /underperform|\bweak|not nearly as performant|falls off|more strength|more fire|more love|boost|helping hand|struggl|could use|giving \w+ (a few |some |a little )?(more|buffs?)|help (him|her|them) (succeed|out)/.test(blurb);
+        changes[name] = nerf ? 'nerf' : buff ? 'buff' : 'changed';
+      }
+      if (Object.keys(changes).length) {
+        // Patch goes live ~1 day after Riot publishes the notes; else fall back to first sighting.
+        const pub = (h.match(/"datePublished":"([^"]+)"/) || [])[1];
+        const firstSeen = pub ? new Date(new Date(pub).getTime() + 86400000).toISOString()
+          : prev && prev.patch === patch && prev.firstSeen ? prev.firstSeen : new Date().toISOString();
+        patchNotes = { patch, firstSeen, changes };
+        console.log(`  patch ${patch} notes: ${Object.entries(changes).map(([k, v]) => k + ' ' + v).join(', ')}`);
+      }
+    } else console.log(`  (no patch notes page yet for ${patch})`);
+  } catch (e) { console.log('patch notes pull failed:', e.message); }
+
   // Never overwrite good data with a broken pull (op.gg down / page layout changed): the tool
   // would silently lose its counters + meta. Keep yesterday's file and fail loudly instead.
   if (Object.keys(counters).length < 100 || Object.keys(stats).length < 100) {
     console.log(`✗ pull looks broken (counters:${Object.keys(counters).length} stats:${Object.keys(stats).length}) — keeping the existing champ-data.js`);
     process.exit(1);
   }
-  const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counters, counterGames, synergy, stats, itero, pools, modes };
+  const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counters, counterGames, synergy, synergyPos, patchNotes, stats, itero, pools, modes };
   fs.writeFileSync(OUT, 'window.OPGG_DATA = ' + JSON.stringify(payload) + ';\n');
   console.log(`Done. counters:${okC} synergy:${okS} stats:${Object.keys(stats).length} champs. Failed slugs: ${fail.join(', ') || 'none'}`);
   console.log(`Wrote ${OUT} (${(fs.statSync(OUT).size / 1024).toFixed(0)} KB)`);

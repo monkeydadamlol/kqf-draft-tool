@@ -792,13 +792,25 @@ const OPGG_COUNTERS = {
   Yasuo:  { lose:['Tristana','Mel','Orianna','Akshan','Xin Zhao','Nunu & Willump','Naafiri','Smolder','Sylas','Zed','Ryze','LeBlanc','Irelia','Ekko','Hwei','Talon','Aurora','Qiyana','Kassadin'],
             win: ['Annie','Riven','Lissandra'] },
 }
+// Pull a win rate toward 50% by how few games back it (Bayesian shrinkage): with K games of
+// "prior", a 250-game 56% matchup reads ~52.7% while a 3,000-game 54% one stays ~53.6%. The
+// Diamond+ pull has ~40% of Emerald+'s games, so small matchups would otherwise look like
+// hard counters when they're just noise. games unknown → returned unchanged.
+function shrinkWr(wr, games, K) {
+  if (wr == null || !(games > 0)) return wr
+  return +(50 + (wr - 50) * games / (games + K)).toFixed(2)
+}
+const COUNTER_PRIOR_GAMES = 300
+const DUO_PRIOR_GAMES = 1000
 // A's win rate (%) vs B from the daily op.gg pull (champ-data.js), or null.
 // counters[champ][opp] = opp's win rate vs champ, so A-vs-B = counters[B][A].
+// Sample-size aware: see shrinkWr.
 function oppWinRate(aName, bName) {
-  const d = window.OPGG_DATA && window.OPGG_DATA.counters
+  const D = window.OPGG_DATA, d = D && D.counters
   if (!d) return null
-  if (d[bName] && d[bName][aName] != null) return d[bName][aName]            // direct: A's wr vs B
-  if (d[aName] && d[aName][bName] != null) return +(100 - d[aName][bName]).toFixed(2) // inverse
+  const g = (D.counterGames) || {}
+  if (d[bName] && d[bName][aName] != null) return shrinkWr(d[bName][aName], g[bName] && g[bName][aName], COUNTER_PRIOR_GAMES)   // direct: A's wr vs B
+  if (d[aName] && d[aName][bName] != null) return +(100 - shrinkWr(d[aName][bName], g[aName] && g[aName][bName], COUNTER_PRIOR_GAMES)).toFixed(2) // inverse
   return null
 }
 // Does champion A beat champion B in lane? Live op.gg matchup win rate is
@@ -1034,15 +1046,42 @@ const OPGG_SYNERGY = {
   Thresh:{ Senna:56.41, Jinx:54.09, Caitlyn:50.82, Ezreal:47.63, Jhin:49.18, "Kai'Sa":49.98 },
   'Lee Sin': { Viktor:49.59, Sylas:49.09, Katarina:51.46, Thresh:49.89, Seraphine:50.73, Leona:50.01, Senna:53.81, Ezreal:46.46, Jhin:47.95, Aatrox:48.34, Jayce:48.75, Garen:49.85 },
 }
-// Synergy quality 0..1 between two champs — live op.gg duo win rate first, then
-// seeded op.gg data, then curated SYN.
-function synergyQuality(aId, bId) {
+// op.gg's position keys for the positional duo table (synergyPos).
+const OPGG_POS = { top: 'TOP', jungle: 'JUNGLE', mid: 'MID', adc: 'ADC', support: 'SUPPORT' }
+// Positional duo win rate (%), sample-shrunk, for A in aRole with B in bRole — or null.
+// Uses op.gg's per-position partner lists from BOTH champs' pages (each lists ~10 partners per
+// position), so "Jinx + Ahri" from Jinx's MID list is never mistaken for an Ahri support.
+function duoWinRate(aN, aRole, bN, bRole) {
+  const P = window.OPGG_DATA && window.OPGG_DATA.synergyPos
+  if (!P) return null
+  // Each champ's op.gg page is for its MAIN role, so its partner lists only describe that
+  // champ in that role (Ahri's ADC list = mid Ahri with an ADC, not support Ahri).
+  const aMain = primaryRole(NAME_ID[aN]) === aRole, bMain = primaryRole(NAME_ID[bN]) === bRole
+  const viaA = aMain && bRole && P[aN] && P[aN][OPGG_POS[bRole]] && P[aN][OPGG_POS[bRole]][bN]
+  const viaB = bMain && aRole && P[bN] && P[bN][OPGG_POS[aRole]] && P[bN][OPGG_POS[aRole]][aN]
+  const hit = viaA || viaB
+  return hit ? shrinkWr(hit[0], hit[1], DUO_PRIOR_GAMES) : null
+}
+// Synergy quality 0..1 between two champs — positional op.gg duo win rate first (when the
+// roles are known), then the flat op.gg map, then seeded op.gg data, then curated SYN.
+// A real duo we simply have no numbers for (op.gg only lists each champ's top ~10 partners
+// per lane) scores as an AVERAGE pair (50% → 0.33), not as a bad one — otherwise the tool
+// quietly steered away from every less-popular but perfectly good bot lane.
+function synergyQuality(aId, bId, aRole, bRole) {
   const aN = CHAMPS[aId]?.name, bN = CHAMPS[bId]?.name
-  const live = window.OPGG_DATA && window.OPGG_DATA.synergy
-  let wr = live && (live[aN]?.[bN] ?? live[bN]?.[aN])
-  if (wr == null) wr = OPGG_SYNERGY[aN]?.[bN] ?? OPGG_SYNERGY[bN]?.[aN]
+  if (aRole && bRole) {
+    const pw = duoWinRate(aN, aRole, bN, bRole)
+    if (pw != null) return Math.max(0, Math.min(1, (pw - 48) / 6))
+  }
+  // With roles + positional data, a miss means "no numbers for this duo" — don't fall back to
+  // the flat map, which can hold the same pair from a different lane.
+  const posKnown = !!(aRole && bRole && window.OPGG_DATA && window.OPGG_DATA.synergyPos)
+  const live = !posKnown && window.OPGG_DATA && window.OPGG_DATA.synergy
+  let wr = live ? (live[aN]?.[bN] ?? live[bN]?.[aN]) : null
+  if (wr == null && !posKnown) wr = OPGG_SYNERGY[aN]?.[bN] ?? OPGG_SYNERGY[bN]?.[aN]
   if (wr != null) return Math.max(0, Math.min(1, (wr - 48) / 6))  // 48%→0, 54%→1
   if ((SYN[aId] || []).includes(bId) || (SYN[bId] || []).includes(aId)) return 0.5
+  if (posKnown) return (50 - 48) / 6   // unknown real duo = average
   return 0
 }
 // Which partner roles matter for each role (the pairings the user flagged):
@@ -1053,7 +1092,7 @@ function rolePairSynergy(champId, role, allyByRole) {
   let best = { score: 0, partnerId: null, partnerRole: null }
   for (const pr of (SYNERGY_PARTNER_ROLES[role] || [])) {
     const pid = allyByRole[pr]; if (!pid) continue
-    let q = synergyQuality(champId, pid)
+    let q = synergyQuality(champId, pid, role, pr)
     // Lulu pairs ONLY with attack-speed-scaling ADCs — gate the Lulu↔ADC duo synergy.
     const a = CHAMPS[champId] && CHAMPS[champId].name, b = CHAMPS[pid] && CHAMPS[pid].name
     if ((a === 'Lulu' && pr === 'adc') || (b === 'Lulu' && role === 'adc')) {
@@ -1254,6 +1293,29 @@ const PRO = {
   Lissandra:{p:2,b:1}, Sejuani:{p:3,b:0}, 'Miss Fortune':{p:3,b:0}, Yuumi:{p:3,b:0},
   Rell:{p:3,b:0},
 }
+// Same Worlds 2026 sample, picks split BY ROLE — so a champ pros only play top (e.g. Camille
+// 9 top / 1 support) doesn't get full pro credit when we're considering it for support.
+const PRO_ROLE = {
+  Aatrox:{top:2}, Ahri:{mid:5}, Akali:{mid:12}, Alistar:{support:22}, Ambessa:{top:20},
+  Anivia:{mid:7}, Annie:{mid:6}, Aphelios:{adc:2}, Ashe:{adc:12}, Aurora:{top:3,mid:3},
+  Bard:{support:1}, Caitlyn:{adc:7}, Camille:{top:9,support:1}, Cassiopeia:{mid:13,adc:1}, "Cho'Gath":{jungle:2},
+  Corki:{adc:8}, Diana:{mid:1}, Elise:{support:1}, Ezreal:{adc:24}, Galio:{top:3,mid:8},
+  Gangplank:{top:1}, Gnar:{top:12}, Gwen:{top:3}, Irelia:{top:1}, 'Jarvan IV':{jungle:20},
+  Jax:{top:5}, Jayce:{top:9,jungle:2}, Jhin:{adc:18}, Jinx:{adc:1}, "K'Sante":{top:18},
+  "Kai'Sa":{adc:10}, Kalista:{adc:15}, Karma:{support:14}, Kennen:{top:2}, Kled:{top:3},
+  LeBlanc:{mid:5}, 'Lee Sin':{jungle:25}, Leona:{support:5}, Lissandra:{mid:2}, Locke:{mid:11},
+  Lucian:{adc:12}, Lulu:{support:17}, Lux:{support:1}, Maokai:{jungle:3}, Mel:{adc:1},
+  Milio:{support:10}, 'Miss Fortune':{adc:3}, Naafiri:{jungle:5}, Nami:{support:4}, Nautilus:{support:22},
+  Neeko:{support:4}, Nocturne:{jungle:17}, Olaf:{top:15}, Orianna:{mid:22}, Ornn:{top:8},
+  Pantheon:{jungle:16}, Poppy:{support:2}, Pyke:{support:1}, Qiyana:{jungle:18}, Rakan:{support:10},
+  Rell:{support:3}, 'Renata Glasc':{support:15}, Renekton:{top:7}, Rumble:{top:20}, Ryze:{mid:5},
+  Sejuani:{jungle:3}, Seraphine:{support:13}, Shen:{top:4,support:1}, Sion:{top:1}, Sivir:{adc:2},
+  Skarner:{jungle:4}, Swain:{mid:1}, Sylas:{mid:4}, Syndra:{mid:19}, 'Tahm Kench':{support:1},
+  Taliyah:{mid:9,adc:1}, Thresh:{support:1}, Tristana:{top:1,mid:1,adc:5}, Trundle:{top:1,jungle:7}, 'Twisted Fate':{mid:1},
+  Varus:{adc:1}, Vayne:{top:3}, Vi:{jungle:12}, Viktor:{mid:15}, Wukong:{jungle:12},
+  Xayah:{adc:8}, 'Xin Zhao':{jungle:6}, Yone:{mid:2}, Yunara:{adc:15}, Yuumi:{support:3},
+  Zaahen:{top:1}, Zeri:{adc:3}, Ziggs:{adc:3},
+}
 const TAG_TO_ROLE = { Marksman:'adc', Support:'support', Mage:'mid', Assassin:'mid', Fighter:'top', Tank:'top' }
 const ALL_ROLES = ['top','jungle','mid','adc','support']
 // Authoritative champion roles (primary first), patch 26.23 — sourced from the
@@ -1380,6 +1442,16 @@ function tierWrOf(champId, role) {
   if (!hit || hit.wr == null) return null
   return { wr: hit.wr, conf: hit.pr == null ? 1 : Math.max(0.25, Math.min(1, hit.pr)) }
 }
+// PATCH ALERTS: this patch's Riot changes for a champion (from champ-data.js patchNotes) →
+// { kind: 'buff'|'nerf'|'changed', patch, weight } where weight fades 1→0 over the first 7 days
+// of the patch (the time op.gg's win rates need to catch up). null when unchanged.
+function patchChange(champId) {
+  const pn = window.OPGG_DATA && window.OPGG_DATA.patchNotes
+  const kind = pn && pn.changes && pn.changes[CHAMPS[champId]?.name]
+  if (!kind) return null
+  const days = (Date.now() - new Date(pn.firstSeen).getTime()) / 86400000
+  return { kind, patch: pn.patch, weight: Math.max(0, Math.min(1, 1 - days / 7)) }
+}
 function metaForRole(champId, role) {
   const tw = tierWrOf(champId, role)
   const tierBlend = s => { if (tw == null) return s; const w = 0.25 * tw.conf; return s * (1 - w) + Math.max(0, Math.min(1, (tw.wr - 47) / 7)) * w }
@@ -1393,6 +1465,9 @@ function metaForRole(champId, role) {
       let s = wrScore * conf + 0.5 * (1 - conf)                // low sample → toward neutral
       const rankScore = Math.max(0, Math.min(1, 1 - (d.rank - 1) / 35))  // rank 1→1, 36+→0
       s = s * 0.55 + rankScore * 0.45
+      // Fresh patch: win rates lag Riot's changes by days, so lean slightly on the patch notes.
+      const pc = patchChange(champId)
+      if (pc && pc.weight > 0) s = Math.max(0, Math.min(1, s + (pc.kind === 'buff' ? 0.05 : pc.kind === 'nerf' ? -0.05 : 0) * pc.weight))
       return { wr: d.wr, pr: d.pr, score: tierBlend(s), rank: d.rank, tier: d.tier, tierWr: tw && tw.wr }
     }
   }
@@ -1713,7 +1788,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-05.patch26.23'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-05.upgrades'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -4231,8 +4306,11 @@ function proScore(champId) {
   if (pd) return Math.min(1, (pd.p + pd.b) / 70)   // ~70+ presence = max contestedness
   return (TIER_DATA[champId]?.pro ?? 0) / 3
 }
-function proPickScore(champId) {
-  const pd = PRO[CHAMPS[champId]?.name]
+function proPickScore(champId, role) {
+  const nm = CHAMPS[champId]?.name
+  const pr = role && PRO_ROLE[nm]
+  if (pr) return Math.min(1, (pr[role] || 0) / 20)   // ~20 pro picks IN THIS ROLE = top desirability
+  const pd = PRO[nm]
   if (pd) return Math.min(1, pd.p / 25)            // ~25 pro picks = top desirability
   return (TIER_DATA[champId]?.pro ?? 0) / 3
 }
@@ -4344,6 +4422,9 @@ function pickChips(champ, player, entry, allyPicks, enemyPicks, role) {
   }
   // Current-patch win rate in the role
   if (m.wr !== null) chips.push({ t: `${m.wr}% WR ${PATCH}`, p: m.wr >= 50.5 })
+  // Patch alert — Riot changed this champ this patch (stats may not show it yet)
+  const pcx = patchChange(champ.id)
+  if (pcx && pcx.kind !== 'changed') chips.push({ t: `${pcx.kind === 'buff' ? 'buffed' : 'nerfed'} ${pcx.patch}`, p: pcx.kind === 'buff' })
   // Pro priority — derived from real tournament data, shown generically (no counts)
   const ps = proScore(champ.id)
   if (ps >= 0.6) chips.push({ t: 'pro priority', p: true })
@@ -5285,7 +5366,7 @@ function getSuggestions() {
       else if (allyTiming === 'early') timingFit = myCurve === 'early-game' ? 0.05 : myCurve === 'scaling' ? -0.03 : 0
       // Laning strength (itero gold@14 / general lane outlook) — light weight.
       const laneStr = laneOutlook(c.id, role).strength
-      const proPk = proPickScore(c.id)
+      const proPk = proPickScore(c.id, role)
       // Comfort softens a losing-lane reading (they can play through it).
       const laneStrEff = laneStr < 0 ? laneStr * (1 - 0.5 * comfortF) : laneStr
       // Mode bias — Ranked 5's reinforces proven win signals; Flex rewards trial picks.
@@ -6244,7 +6325,47 @@ function gamePlan(ourSide, enemySide) {
   const cc = counteredCarries(ourSide, enemySide)
   if (cc.length) respects.push(`peel/swap ${cc.map(x => CHAMPS[x.champ].name).join(', ')} (countered in lane)`)
   if (respects.length) items.push(['Respect / avoid', respects.join('; ') + '.'])
+  const bot = botLaneRead(ourSide, enemySide)
+  if (bot) items.push(['Bot lane 2v2', bot])
   return { items }
+}
+// The champion a side has in a role (draft slots can be re-ordered to real roles).
+function champInRole(side, role) {
+  const roles = DS[side].roles || ALL_ROLES
+  const idx = roles.indexOf(role)
+  return DS[side].picks[idx >= 0 ? idx : ALL_ROLES.indexOf(role)] || null
+}
+// BOT LANE 2v2 READ (Adam is the ADC): lane matchup + both duos + pre-14 gold profile → a
+// lane call and what to DO with it. All numbers are op.gg / itero Diamond+, sample-shrunk.
+function botLaneRead(ourSide, enemySide) {
+  const oA = champInRole(ourSide, 'adc'), oS = champInRole(ourSide, 'support')
+  const eA = champInRole(enemySide, 'adc'), eS = champInRole(enemySide, 'support')
+  if (!oA || !eA) return null
+  const n = id => CHAMPS[id]?.name || '?'
+  let score = 0, bits = []
+  const lane = oppWinRate(n(oA), n(eA))
+  if (lane != null) { score += (lane - 50); bits.push(`${n(oA)} vs ${n(eA)}: <b>${lane.toFixed(1)}%</b>`) }
+  if (oS && eS) {
+    const od = duoWinRate(n(oA), 'adc', n(oS), 'support'), ed = duoWinRate(n(eA), 'adc', n(eS), 'support')
+    if (od != null || ed != null) {
+      score += 0.5 * ((od ?? 50) - (ed ?? 50))
+      bits.push(`duo ${od != null ? od.toFixed(1) + '%' : 'avg'} vs ${ed != null ? ed.toFixed(1) + '%' : 'avg'}`)
+    }
+    const sup = oppWinRate(n(oS), n(eS))
+    if (sup != null) score += 0.5 * (sup - 50)
+  }
+  // Pre-14 lane gold (itero): how hard each bot lane naturally pushes its lead.
+  const g = (id, r) => { const it = id && champItero(id, r); return it && it.gold14 != null ? it.gold14 : 0 }
+  const gold = g(oA, 'adc') + g(oS, 'support') - g(eA, 'adc') - g(eS, 'support')
+  score += gold / 250
+  if (gold) bits.push(`lane gold profile ${gold >= 0 ? '+' : ''}${Math.round(gold)}g @14`)
+  const call = score >= 1.5 ? 'win' : score <= -1.5 ? 'lose' : 'even'
+  const plan = call === 'win'
+    ? '<b style="color:var(--green)">You should WIN lane</b> — shove for plates, take trades on their cooldowns, call the jungler for an early dive and stack first dragon.'
+    : call === 'lose'
+      ? '<b style="color:#E87A65">Expect a HARD lane</b> — do not fight the 2v2 head-on. Let the wave come to you, take safe CS, ward for their jungler, and trade the first dragon for top-side if needed. Your game starts at your 2-item spike.'
+      : '<b style="color:var(--gold)">Even lane</b> — it is decided by levels 2 and 6, wave state and who the junglers cover. Track their jungler and fight when yours is bot side.'
+  return `${plan} <span style="opacity:.7">(${bits.join(' · ')})</span>`
 }
 // Overall draft-quality score 0..100 from the universal checklist (frontline,
 // mixed damage, engage/CC, threat saturation, clear win condition, peel).
