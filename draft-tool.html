@@ -1788,7 +1788,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-05.upgrades'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-05.calibrated'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5213,7 +5213,7 @@ function getSuggestions() {
   // (pool mastery + scrim records) outweighs theoretical counters — a known 4-1 champ beats a
   // "51.8% into their mid" pick. Counters still matter (wLane below), just no longer lead.
   const W = isOurs
-    ? { fam:0.26, meta:0.10, pro:0.07, synBase:0.10 }
+    ? { fam:0.30, meta:0.10, pro:0.05, synBase:0.10 }   // Dec 2026 calibration: comfort tracked wins, pro priority didn't
     : { fam:0.00, meta:0.24, pro:0.18, synBase:0.04 }
   // AD/AP-mix balancing DROPPED per the coach videos: total damage sufficiency matters, the
   // exact AD/AP split mostly doesn't. (Code kept behind this gate; comp flags cover damage.)
@@ -6303,6 +6303,24 @@ const TEAMFIGHT = {
   'Flexible':      'Play to your strongest members and adapt to the game state.',
 }
 // Synthesise the finished draft into a concrete "how do we win this game" plan for OUR side.
+// Team-mode draft verdicts are hidden until they're recalibrated (see renderComp).
+const SHOW_TEAM_VERDICT = false
+// COMFORT READ: how many of our 5 picks each player has real games on (op.gg ranked pool,
+// 10+ games = a main). Comfort is the one draft signal that tracked our wins (58% vs 44%).
+function comfortRead(side) {
+  const mains = [], new_ = []
+  for (const r of ALL_ROLES) {
+    const id = champInRole(side, r); if (!id) continue
+    const p = roster.find(pp => pp.active && pp.role === r)
+    const e = p && (p.pool || []).find(x => x.championId === id)
+    const g = (e && e.games) || 0
+    ;(g >= 10 ? mains : new_).push(`${CHAMPS[id]?.name}${p ? ' (' + (p.display || p.name).split(' ')[0] + ' ' + g + 'g)' : ''}`)
+  }
+  const n = mains.length
+  const col = n >= 4 ? 'var(--green)' : n <= 2 ? '#E87A65' : 'var(--gold)'
+  const tail = new_.length ? ` Low-games picks: ${new_.join(', ')} — play those safe early.` : ''
+  return `<div class="draft-verdict" style="border-color:${col}33;color:${col}">Comfort: <b>${n}/5</b> picks on mains (10+ games).${tail} <span class="ec-sub">In your 105 recorded team games, comfort was the draft factor that tracked wins (58% vs 44%); meta, lane counters and comp-shape scores did not.</span></div>`
+}
 function gamePlan(ourSide, enemySide) {
   const p = teamProfile(ourSide), e = teamProfile(enemySide)
   if (p.n < 5) return null
@@ -6327,6 +6345,8 @@ function gamePlan(ourSide, enemySide) {
   if (respects.length) items.push(['Respect / avoid', respects.join('; ') + '.'])
   const bot = botLaneRead(ourSide, enemySide)
   if (bot) items.push(['Bot lane 2v2', bot])
+  // From your recorded team games (Dec 2026 check, ~100 games): the early game decides them.
+  items.push(['Early game', 'Your games are decided early: <b>first tower → 77% wins</b> (34% without), <b>ahead in gold at 14 → 74%</b> (28% behind). Mid lane leads matter most (68% vs 30%). Use lane priority to take plates and the first tower; don’t give up early leads to play for late game.'])
   return { items }
 }
 // The champion a side has in a role (draft slots can be re-ordered to real roles).
@@ -6363,7 +6383,7 @@ function botLaneRead(ourSide, enemySide) {
   const plan = call === 'win'
     ? '<b style="color:var(--green)">You should WIN lane</b> — shove for plates, take trades on their cooldowns, call the jungler for an early dive and stack first dragon.'
     : call === 'lose'
-      ? '<b style="color:#E87A65">Expect a HARD lane</b> — do not fight the 2v2 head-on. Let the wave come to you, take safe CS, ward for their jungler, and trade the first dragon for top-side if needed. Your game starts at your 2-item spike.'
+      ? '<b style="color:#E87A65">Expect a HARD lane</b> — do not fight the 2v2 head-on. Let the wave come to you, take safe CS, ward for their jungler and get yours to cover bot. Lose as little as possible; the first tower can come from mid or top instead. You come online at 2 items.'
       : '<b style="color:var(--gold)">Even lane</b> — it is decided by levels 2 and 6, wave state and who the junglers cover. Track their jungler and fight when yours is bot side.'
   return `${plan} <span style="opacity:.7">(${bits.join(' · ')})</span>`
 }
@@ -6663,13 +6683,19 @@ function renderComp() {
   if (done) {
     const verdict = getDraftVerdict()
     let html = ''
-    // Payoff/bridge read first (§5.4); the older composition read stays underneath it.
-    const _mv = (mainTab === 'ranked5' || mainTab === 'flex') ? buildVerdict() : null
+    // CALIBRATION (2026-12-05): replayed over all 105 recorded Flex / Ranked 5's games, both draft
+    // verdicts ran BACKWARDS — "FAVORABLE" drafts won 41%, "UNFAVORABLE" 67%; composition-quality
+    // edge +6 won 44%, -6 won 67%. So in team modes they're hidden (still computed + logged for
+    // calibration). The signal that DID track wins is comfort: drafts where our players were on
+    // champs they'd already played together won 58% vs 44%. That's what we show instead.
+    const _teamMode = mainTab === 'ranked5' || mainTab === 'flex'
+    if (_teamMode && !SHOW_TEAM_VERDICT) html += comfortRead(mySide)
+    const _mv = (_teamMode && SHOW_TEAM_VERDICT) ? buildVerdict() : null
     if (_mv) html += `<div class="draft-verdict" style="border-color:${_mv.call === 'FAVORABLE' ? 'var(--green)' : _mv.call === 'UNFAVORABLE' ? '#E87A65' : 'var(--gold)'}33;color:${_mv.call === 'FAVORABLE' ? 'var(--green)' : _mv.call === 'UNFAVORABLE' ? '#E87A65' : 'var(--gold)'}">${esc(verdictRead(_mv))} <span class="ec-sub">payoff ${_mv.payoff} · bridge ${_mv.bridge} · risk ${_mv.risk}</span></div>`
-    if (verdict) html += `<div class="draft-verdict" style="border-color:${verdict.verdictColor}22;color:${verdict.verdictColor};opacity:.85">${verdict.verdict}</div>`
+    if (verdict && !(_teamMode && !SHOW_TEAM_VERDICT)) html += `<div class="draft-verdict" style="border-color:${verdict.verdictColor}22;color:${verdict.verdictColor};opacity:.85">${verdict.verdict}</div>`
     // EXPECTATION MANAGEMENT (coach-video spec): an uphill FINAL draft gets a mindset line —
     // same call the verdict-calibration snapshot uses.
-    if (mainTab === 'flex' || mainTab === 'ranked5') {
+    if ((mainTab === 'flex' || mainTab === 'ranked5') && SHOW_TEAM_VERDICT) {
       const p2 = teamProfile(mySide), e2 = teamProfile(otherSide())
       const q2 = draftQualityScore(p2) - draftQualityScore(e2)
       const oa2 = compArchetype(p2), ea2 = compArchetype(e2)
@@ -6760,7 +6786,7 @@ function renderComp() {
         let sum = 0, n = 0
         for (const g of Object.values(ingestGames()[modeKey()] || {})) if (g.macro && g.macro.gd14 != null) { sum += g.macro.gd14; n++ }
         const gd = n >= 3 ? ` (our recorded games average <b>${sum >= 0 ? '+' : ''}${(sum / n / 1000).toFixed(1)}k</b> @14 — plan for it)` : ''
-        inner += `<div class="wc-item" style="color:var(--gray-l)">⏳ Observation: they spike first on paper. ${powerSpikeWindow(p.timing)}${gd} For this team gold at 14 is a weak predictor — leads of +3k converted only 5-3 — so don't force plays to protect an early lead.</div>`
+        inner += `<div class="wc-item" style="color:var(--gray-l)">⏳ Observation: they spike first on paper. ${powerSpikeWindow(p.timing)}${gd} In your recorded team games, being ahead at 14 won 74% and behind won 28% — so don't concede the early game; contest plates and first tower with lane priority.</div>`
       }
       const disTools = (e.champs || []).filter(c => PEEL.has(c.id)).map(c => c.name)
       if ((p.engage >= 2 || oa === 'Engage' || oa === 'Dive') && disTools.length >= 2) {
