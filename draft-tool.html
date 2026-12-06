@@ -4682,11 +4682,12 @@ function historySave(entry) {
   h.unshift(entry)
   if (h.length > 60) h.splice(60)
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h)) } catch {}
-  _histCache = null; _archWRCache = null   // re-learn from the updated record
+  _histCache = null; _ingestMemo = null; _archWRCache = null   // re-learn from the updated record
 }
 function historyReplace(arr) {
+  _ingestMemo = null
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(arr)) } catch {}
-  _histCache = null; _archWRCache = null
+  _histCache = null; _ingestMemo = null; _archWRCache = null
 }
 
 // ── Persistent full-roster game store (per mode) — the SINGLE source of truth for the Tracker
@@ -4699,7 +4700,17 @@ const GAMES_KEY = 'kqf_games_v6'   // v6: store per-game live flag (so backfills
 // prefix (NA1_5585… → 5585…) so a real id and its bare-number form match. Leaves synthetic Cowork
 // ids whole (opgg-2026-06-27-kaisa_rell_… stays unique — earlier this wrongly became "xerath").
 const numId = id => String(id == null ? '' : id).replace(/^[A-Za-z]+\d+_/, '')
+// SPEED: ingestGames re-parses + dedupes the whole stored history (~6 ms) and was called ~170x per
+// suggestion run (once per champion via ourBanCounts) = ~1 s per pick. All callers only read it,
+// so share one result per task; the memo drops at the next task so new games show up immediately.
+var _ingestMemo = null
 function ingestGames() {
+  if (_ingestMemo) return _ingestMemo
+  _ingestMemo = ingestGamesFresh()
+  setTimeout(() => { _ingestMemo = null }, 0)
+  return _ingestMemo
+}
+function ingestGamesFresh() {
   let s; try { s = JSON.parse(localStorage.getItem(GAMES_KEY)) } catch {}
   s = s || {}; s.flex = s.flex || {}; s.ranked5 = s.ranked5 || {}; s.adam = s.adam || {}
   let changed = false
@@ -5034,7 +5045,7 @@ function importData(input) {
       const d = JSON.parse(r.result)
       if (Array.isArray(d.history)) localStorage.setItem(HISTORY_KEY, JSON.stringify(d.history))
       if (Array.isArray(d.customPlayers)) localStorage.setItem('kqf_custom_players', JSON.stringify(d.customPlayers))
-      _histCache = null; _archWRCache = null
+      _histCache = null; _ingestMemo = null; _archWRCache = null
       rebuildRoster(); applyRosterToTeam(); render()
       const n = document.getElementById('history-list'); if (n) renderHistoryList()
       alert(`Backup imported — ${(d.history || []).length} drafts, ${(d.customPlayers || []).length} custom players.`)
@@ -5107,7 +5118,7 @@ function deleteHistory(idx) {
   const h = historyLoad()
   h.splice(idx, 1)
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h)) } catch {}
-  _histCache = null; _archWRCache = null   // re-learn from the updated record
+  _histCache = null; _ingestMemo = null; _archWRCache = null   // re-learn from the updated record
   renderHistoryList()
 }
 
