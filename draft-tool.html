@@ -1789,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-05.selfcheck'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-06.video'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -4352,6 +4352,10 @@ function compNeed(champ, allyPicks) {
   if (allyFront === 0 && (myTank >= 0.6 || champ.tags.includes('Tank'))) need = Math.max(need, 0.92) // frontline
   if (allyThreats === 0 && myThreat >= 0.55) need = Math.max(need, 0.90)                              // primary carry
   else if (allyThreats <= 1 && myThreat >= 0.6 && allyPicks.length >= 3) need = Math.max(need, 0.80)  // 2nd threat
+  // Dec 2026 check (94 complete team games): comps with 3 or fewer real damage threats won 39%
+  // vs 57% with 4+ (held in older and newer games). So in team modes, once every remaining pick
+  // must be a carry to reach 4 threats, favour damage.
+  else if ((mainTab === 'ranked5' || mainTab === 'flex') && allyPicks.length >= 3 && allyThreats + (5 - allyPicks.length) <= 4 && myThreat >= 0.55) need = Math.max(need, 0.80)
   if (hasAD && !hasAP && myDmg === 'AP') need = Math.max(need, 0.86)                                  // balance → AP
   if (hasAP && !hasAD && myDmg === 'AD') need = Math.max(need, 0.86)                                  // balance → AD
   if (allyPicks.length >= 2 && !hasEngage && ENGAGE.has(champ.id)) need = Math.max(need, 0.82)        // engage
@@ -5244,7 +5248,7 @@ function computeSuggestions() {
   // (pool mastery + scrim records) outweighs theoretical counters — a known 4-1 champ beats a
   // "51.8% into their mid" pick. Counters still matter (wLane below), just no longer lead.
   const W = isOurs
-    ? { fam:0.30, meta:0.10, pro:0.05, synBase:0.10 }   // Dec 2026 calibration: comfort tracked wins, pro priority didn't
+    ? { fam:0.30, meta:0.10, pro:0.02, synBase:0.10 }   // Dec 2026 calibration: comfort tracked wins; pro priority ran backwards (48% vs 60%), so it is a tiebreaker only
     : { fam:0.00, meta:0.24, pro:0.18, synBase:0.04 }
   // AD/AP-mix balancing DROPPED per the coach videos: total damage sufficiency matters, the
   // exact AD/AP split mostly doesn't. (Code kept behind this gate; comp flags cover damage.)
@@ -6835,11 +6839,43 @@ function archetypeWinRates() {
   _archWRCache = { rec, total }
   return _archWRCache
 }
+// ADC RECORD BY ENEMY COMP STYLE (video review, Dec 2026): from this mode's recorded team games,
+// how each of our ADC picks did against Dive / Front-to-back / Engage / Poke enemy comps.
+// Samples are small, so it's shown as a record (W-L), never fed into scores.
+let _adcStyleCache = null, _adcStyleKey = ''
+function adcStyleRecords() {
+  const hist = historyLoad(), key = mainTab + ':' + hist.length
+  if (_adcStyleCache && _adcStyleKey === key) return _adcStyleCache
+  const rec = {}
+  for (const d of hist) {
+    if (d.result !== 'win' && d.result !== 'loss') continue
+    if ((d.mode || 'flex') !== mainTab) continue
+    const our = d.ourSide || 'blue', os = our === 'blue' ? 'red' : 'blue'
+    if (!d[our] || !d[os] || !Array.isArray(d[our].picks) || !Array.isArray(d[os].picks)) continue
+    const roles = Array.isArray(d[our].roles) && d[our].roles.length === 5 ? d[our].roles : ALL_ROLES
+    const adc = d[our].picks[roles.indexOf('adc')]
+    const eIds = d[os].picks.map(n => NAME_ID[n]).filter(Boolean)
+    if (!adc || eIds.length < 5) continue
+    const arch = compArchetype(profileOfIds(eIds))
+    const r = ((rec[arch] = rec[arch] || {})[adc] = rec[arch][adc] || { w: 0, l: 0 })
+    d.result === 'win' ? r.w++ : r.l++
+  }
+  _adcStyleCache = rec; _adcStyleKey = key
+  return rec
+}
+function adcVsStyleLine(earch) {
+  if (mainTab !== 'ranked5' && mainTab !== 'flex') return ''
+  const m = adcStyleRecords()[earch]; if (!m) return ''
+  const list = Object.entries(m).filter(([, r]) => r.w + r.l >= 2).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l)).slice(0, 5)
+  if (!list.length) return ''
+  return `<div class="wc-item" style="color:var(--gray-l)">🏹 Your ADCs vs ${earch} comps: ${list.map(([n, r]) => `${esc(n)} <b>${r.w}-${r.l}</b>`).join(' · ')} <span style="color:var(--gray-d)">(small samples)</span></div>`
+}
 function compNeeds(p) {
   const need = []
   if (!p.hasTank && (p.frontline || 0) === 0) need.push('frontline')
   if ((p.threats || 0) === 0) need.push('a primary carry')
   else if ((p.threats || 0) <= 1 && p.n >= 3) need.push('a 2nd damage threat')   // threat saturation
+  else if ((mainTab === 'ranked5' || mainTab === 'flex') && p.n >= 3 && p.n < 5 && (p.threats || 0) + (5 - p.n) <= 4) need.push('another damage threat')
   if (p.hasAD && !p.hasAP) need.push('AP damage')
   if (p.hasAP && !p.hasAD) need.push('AD damage')
   if (p.engage === 0 && p.cc < 2) need.push('engage / CC')
@@ -6989,13 +7025,17 @@ function renderComp() {
       const tri = e.n >= 2 && ARCH_COUNTERS[earch] ? ARCH_COUNTERS[earch] : ''
       html += `<div class="wc-block ${themCls}"><div class="wc-lbl">Enemy shaping up as</div>
         <div class="wc-item">${earch} · ${timingLabel(e.timing)}${e.n<5?' (so far)':''}</div>
-        ${tip ? `<div class="wc-item" style="color:var(--gray-l)">Beat it${tri ? ` (${tri})` : ''}: ${tip}</div>` : ''}</div>`
+        ${tip ? `<div class="wc-item" style="color:var(--gray-l)">Beat it${tri ? ` (${tri})` : ''}: ${tip}</div>` : ''}
+        ${e.n >= 3 ? adcVsStyleLine(earch) : ''}</div>`
     }
     // ITEM VALUE — exploit a one-sided enemy damage profile with a tank (stack the resist).
     const eSkew = dmgSkew(e)
     if (eSkew) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:var(--green)">Item-value edge</div><div class="wc-item">Enemy is ${eSkew.pct}% ${eSkew.type} — a tank stacking ${eSkew.resist} shreds them. Favor a beefy frontline.</div></div>`
     // COACH FLAGS (video spec): TOTAL damage + engage-count sanity replace the AD/AP-mix nag.
     if (p.n >= 4) {
+      const _tm = mainTab === 'ranked5' || mainTab === 'flex', _thr = p.threats || 0, _left = 5 - p.n
+      if (_tm && _thr > 1 && _thr + _left <= 3) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Low total damage</div><div class="wc-item">${_left ? 'Heading for' : 'Only'} <b>${_thr + _left} real damage threats</b>. In your recorded team games, comps with 3 or fewer won <b>39%</b> vs <b>57%</b> with 4+.${_left ? ' Make the last pick a damage carry.' : ' Play around your carries, take fights where they can reach the backline, and avoid long front-to-back sieges.'}</div></div>`
+      else if (_tm && _thr > 1 && _left === 1 && _thr + _left === 4 && _thr === 3) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E8B465">Damage check</div><div class="wc-item">3 damage threats so far. Make the last pick a carry to reach 4 (your 4+ threat comps won 57%, 3 or fewer won 39%).</div></div>`
       if ((p.threats || 0) <= 1) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Low total damage</div><div class="wc-item">Only ${p.threats || 0} real damage threat${(p.threats || 0) === 1 ? '' : 's'} — you can't kill a frontline. Make the remaining pick${p.n === 4 ? '' : 's'} a damage carry.</div></div>`
       if ((p.engage || 0) === 0 && (p.cc || 0) < 2) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ No engage</div><div class="wc-item">Nobody starts a fight and nobody locks a target — you'll be reacting all game. Add an initiator or hard CC.${mainTab === 'ranked5' ? ' <span style="color:var(--gray-l)">Comfort &gt; cohesion: if the only fix is a first-time tank, take the comfort pick and adapt with macro instead — "comp imperfect, comfort priority."</span>' : ''}</div></div>`
       if ((p.engage || 0) >= 3) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E8B465">⚠ Triple engage</div><div class="wc-item">${p.engage} initiators is redundant — who follows up with damage? Convert the next slot to a carry.</div></div>`
