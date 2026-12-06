@@ -1788,7 +1788,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-05.calibrated'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-05.bans'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5547,7 +5547,10 @@ function getSuggestions() {
         // like Vayne→mid-GP or Karma→jungle-Elise).
         if (p.role !== 'top' && p.role !== 'mid') continue
         const fav = rosterComfort(p.name) || (p.pool || [])[0]
-        if (fav && lanesAs(c.id, p.role) && beatsInLane(c.id, fav.championId)) {
+        // Only a REAL blind-pick punisher (≥53% after sample shrinkage). At the old ≥51% bar nearly
+        // every top laner "countered" our Shen, and the whole first ban phase went to one lane.
+        const _cw = fav ? oppWinRate(CHAMPS[c.id]?.name, CHAMPS[fav.championId]?.name) : null
+        if (fav && lanesAs(c.id, p.role) && _cw != null && _cw >= 53) {
           punishesComfort = rosterComfort(p.name) ? 0.18 : 0.16; comfortHit = CHAMPS[fav.championId]?.name; break
         }
       }
@@ -5626,7 +5629,11 @@ function getSuggestions() {
     // bans. Harm is damped n/(n+3), so a 0-3 still can't outrank a scouted one-trick on noise alone.
     const hr = (mainTab === 'ranked5' || mainTab === 'flex') ? historyStats().enemy[CHAMPS[c.id].name] : null
     const hn = hr ? hr.w + hr.l : 0
-    const empiricalHarm = hr && hn >= 2 && hr.l > hr.w ? ((hr.l - hr.w) / hn) * (hn / (hn + 3)) : 0   // 0-3 → .50, 1-3 → .29, 2-4 → .22
+    // CALIBRATION (2026-12-05, 105 team games): a past losing record vs a champion did NOT predict
+    // losing to it again — games vs champs we were 3+ games "bad" against went 20-11 (65%); 0-2
+    // records went 5-5. Small records are noise, so this channel now needs 4+ games and is damped
+    // hard: 0-4 → .17, 1-5 → .16, 0-8 → .25. It can still break ties, not carry a ban alone.
+    const empiricalHarm = hr && hn >= 4 && hr.l > hr.w ? 0.5 * ((hr.l - hr.w) / hn) * (hn / (hn + 8)) : 0
     const metaThreat = 0.4 * Math.max(mBest.score, proBan)
     const priority = Math.max(scoutBoost, empiricalHarm, metaThreat)
     const priorityWhy = scoutBoost > 0 && priority === scoutBoost ? 'scout' : empiricalHarm > 0 && priority === empiricalHarm ? 'harm' : 'meta'
