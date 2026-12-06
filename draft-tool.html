@@ -2027,8 +2027,14 @@ function applyLiveDraft(s) {
   let filled = 0
   for (const sd of ['blue', 'red']) filled += DS[sd].bans.filter(Boolean).length + DS[sd].picks.filter(Boolean).length
   DS.step = Math.min(filled, getActiveDraftOrder().length)
+  // SPEED: the client is polled every 1.5 s. Only redraw when the board / lobby actually changed —
+  // redrawing an unchanged board re-ran the whole suggestion engine and froze the page.
+  const liveSig = JSON.stringify([mainTab, mySide, DS.step, DS.blue, DS.red, soloRole, _liveQueueId, roster])
+  if (liveSig === _liveRenderSig) return
   render(); filterGrid()
+  _liveRenderSig = liveSig        // set AFTER render: render() clears it, so any other redraw (reset, tab switch) forces the next poll to redraw
 }
+var _liveRenderSig = ''
 let _liveInChamp = false, _lastGamePhase = ''
 const IN_GAME_PHASES = ['GameStart', 'InProgress']
 // Game finished (left an in-game phase) → pull the auto-saved result into the tracker and clear
@@ -5166,7 +5172,19 @@ function targetRoles() {
   return open.length ? open : ALL_ROLES
 }
 
+// SPEED: one click / live poll used to run the full engine 3x (render + filterGrid twice) at
+// ~1-2 s each. Memoize per call-stack: same board within the same task = same answer. The memo
+// is dropped at the next task, so nothing can go stale (data refreshes, scout intel, etc.).
+var _sugMemo = null
 function getSuggestions() {
+  const key = JSON.stringify([mainTab, mySide, soloSide, DS.step, DS.blue, DS.red, typeof soloRole !== 'undefined' ? soloRole : '', typeof _liveQueueId !== 'undefined' ? _liveQueueId : ''])
+  if (_sugMemo && _sugMemo.key === key) return _sugMemo.val
+  const val = computeSuggestions()
+  _sugMemo = { key, val }
+  setTimeout(() => { _sugMemo = null }, 0)
+  return val
+}
+function computeSuggestions() {
   const ourPicks = DS[mySide].picks.filter(Boolean)
   const theirPicks = DS[otherSide()].picks.filter(Boolean)
   const used = new Set(getUsedIds())
@@ -5872,6 +5890,7 @@ function getAramSuggestions(used) {
 
 // ── Render ────────────────────────────────────────────────────────────────
 function render() {
+  _liveRenderSig = ''
   renderPhase()
   renderTeam('blue')
   renderTeam('red')
