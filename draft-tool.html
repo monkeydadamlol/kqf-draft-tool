@@ -451,6 +451,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 <div class="hdr">
   <span class="hdr-title">DRAFT TOOL</span>
   <button class="btn" style="font-size:10px;padding:3px 9px" onclick="openRiotKeyModal()" title="Enter / refresh your daily Riot API key">🔑 Key</button>
+  <button class="btn" id="selfcheck-btn" style="font-size:10px;padding:3px 9px;margin-left:4px" onclick="openSelfCheck()" title="Replay every recorded team game and see which draft signals actually tracked your wins">🔬 Self-check</button>
   <div class="main-tabs">
     <div class="main-tab active" onclick="switchMainTab('flex')">Flex Queue</div>
     <div class="main-tab" onclick="switchMainTab('ranked5')">Ranked 5's</div>
@@ -1788,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-05.bans'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-05.selfcheck'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2184,7 +2185,8 @@ async function postVerdictIfReady() {
   if (!_companionPresent || (mainTab !== 'ranked5' && mainTab !== 'flex')) return
   const v = buildVerdict(); if (!v) return
   const fp = DS[mySide].picks.filter(Boolean).map(id => (CHAMPS[id] ? CHAMPS[id].name : '').toLowerCase()).filter(Boolean).sort().join(',')
-  const sig = [fp, v.call, v.payoff, v.bridge, v.risk].join('|')
+  v.suggestLog = finalSuggestLog()
+  const sig = [fp, v.call, v.payoff, v.bridge, v.risk, v.suggestLog.length].join('|')
   if (sig === _verdictPostedSig) return                     // live polls every 1.5s — only send changes
   _verdictPostedSig = sig
   try {
@@ -6000,6 +6002,143 @@ function trimReason(r) {
   const rec = ss.slice(1).find(s => /\d+-\d+|record|your games|scrim/i.test(s))
   return ss[0] + ' ' + (rec || ss[1])
 }
+// ── SUGGESTION LOG (did following the tool win?) ─────────────────────────────
+// At each of OUR ban/pick turns in a team draft, remember the tool's top 5. When the draft
+// completes, the log rides along with the end-of-draft verdict to the companion, which pins it
+// to the saved game (entry.verdict.suggestLog). The self-check then measures follow-rate vs wins.
+let _suggestLog = {}, _suggestLogFp = ''
+function logSuggestionSnapshot(order, items, isBan, sug) {
+  try {
+    if (mainTab !== 'ranked5' && mainTab !== 'flex') return
+    const nPicked = DS.blue.picks.filter(Boolean).length + DS.red.picks.filter(Boolean).length
+    const nBanned = (DS.blue.bans || []).filter(Boolean).length + (DS.red.bans || []).filter(Boolean).length
+    if (DS.step === 0 && !nPicked && !nBanned) _suggestLog = {}   // fresh board = new draft (then still log turn 0)
+    if (DS.step >= order.length) return
+    const o = order[DS.step]; if (!o || o.team !== mySide) return             // our turns only
+    if (isBan ? sug.enemyBanTurn : sug.isOurs === false) return
+    _suggestLog[DS.step] = { step: DS.step, type: o.type, slot: o.slot, top: (items || []).slice(0, 5).map(x => CHAMPS[x.id]?.name).filter(Boolean) }
+  } catch {}
+}
+// The log with what we ACTUALLY took at each logged turn (filled at draft end).
+function finalSuggestLog() {
+  return Object.values(_suggestLog).map(e => {
+    const arr = e.type === 'ban' ? (DS[mySide].bans || []) : DS[mySide].picks
+    const took = arr[e.slot] != null ? CHAMPS[arr[e.slot]]?.name || null : null
+    return { ...e, took, inTop3: !!(took && e.top.slice(0, 3).includes(took)) }
+  })
+}
+
+// ── SELF-CHECK (weekly) ──────────────────────────────────────────────────────
+// Replays every recorded Flex / Ranked 5's game through the CURRENT model and reports which
+// signals actually separated wins from losses, how the end-of-draft verdict calibrates, and —
+// for games with a suggestion log — whether following the tool's top picks won more.
+// Read-only: it never changes weights; it suggests, Adam decides.
+async function runSelfCheck() {
+  let games = []
+  try { const r = await fetch('/api/live-drafts'); const j = await r.json(); games = Array.isArray(j) ? j : (j.drafts || []) } catch {}
+  if (!games.length) { const st = ingestGames(); games = [...Object.values(st.flex || {}), ...Object.values(st.ranked5 || {})] }
+  const team = games.filter(g => (g.mode === 'ranked5' || g.mode === 'flex') && g.result && g.blue && g.red && g.blue.picks && g.red.picks)
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+  const saved = { b: JSON.parse(JSON.stringify(DS.blue)), r: JSON.parse(JSON.stringify(DS.red)), side: mySide, tab: mainTab, step: DS.step }
+  const rows = [], seen = {}
+  try {
+    for (const g of team) {
+      mainTab = g.mode; mySide = g.ourSide || 'blue'; const os = mySide === 'blue' ? 'red' : 'blue'
+      for (const sd of ['blue', 'red']) {
+        DS[sd].roles = (g[sd].roles && g[sd].roles.length === 5) ? g[sd].roles.slice() : ALL_ROLES.slice()
+        DS[sd].picks = g[sd].picks.map(n => NAME_ID[n] || null)
+      }
+      const v = buildVerdict(), p = teamProfile(mySide), e = teamProfile(os)
+      let comfort = 0, meta = 0, lane = 0, pro = 0, duo = null
+      ;(g[mySide].names || []).forEach((nm, i) => { comfort += Math.min(5, seen[(nm || '') + '|' + g[mySide].picks[i]] || 0) })
+      for (const r of ALL_ROLES) {
+        const a = champInRole(mySide, r), b = champInRole(os, r)
+        if (a) { meta += metaForRole(a, r).score; pro += proPickScore(a, r) }
+        if (b) meta -= metaForRole(b, r).score
+        if (a && b) { const w = oppWinRate(CHAMPS[a].name, CHAMPS[b].name); if (w != null) lane += w - 50 }
+      }
+      const ad = champInRole(mySide, 'adc'), sp = champInRole(mySide, 'support')
+      if (ad && sp) duo = synergyQuality(ad, sp, 'adc', 'support')
+      const log = g.verdict && g.verdict.suggestLog
+      const followed = log && log.length ? log.filter(x => x.type === 'pick' && x.inTop3).length : null
+      rows.push({ win: g.result === 'win', date: g.date, call: v && v.call, comfort, meta, lane, pro, duo,
+        engage: (p.engage || 0) - (e.engage || 0), frontline: (p.frontline || 0) - (e.frontline || 0), followed })
+      ;(g[mySide].names || []).forEach((nm, i) => { const k = (nm || '') + '|' + g[mySide].picks[i]; seen[k] = (seen[k] || 0) + 1 })
+    }
+  } finally {
+    DS.blue = saved.b; DS.red = saved.r; mySide = saved.side; mainTab = saved.tab; DS.step = saved.step
+  }
+  const wr = a => a.length ? Math.round(100 * a.filter(r => r.win).length / a.length) : null
+  const split = key => {
+    const xs = rows.filter(r => typeof r[key] === 'number')
+    if (xs.length < 20) return null
+    const sorted = xs.map(r => r[key]).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)]
+    const hi = xs.filter(r => r[key] > med), lo = xs.filter(r => r[key] < med)
+    return { hi: wr(hi), lo: wr(lo), nHi: hi.length, nLo: lo.length, edge: (wr(hi) ?? 50) - (wr(lo) ?? 50) }
+  }
+  const FACTORS = [
+    ['comfort', 'Comfort (players on champs they’ve played together)', 'fam'],
+    ['duo', 'Bot lane duo synergy', 'syn'],
+    ['meta', 'Meta strength (op.gg Diamond+)', 'meta'],
+    ['pro', 'Pro pick priority', 'pro'],
+    ['lane', 'Lane matchups', 'lane'],
+    ['engage', 'Engage edge', null],
+    ['frontline', 'Frontline edge', null],
+  ]
+  const factors = FACTORS.map(([k, label, w]) => ({ key: k, label, weight: w, ...(split(k) || {}) })).filter(x => x.hi != null)
+  const byCall = {}
+  for (const r of rows) if (r.call) (byCall[r.call] = byCall[r.call] || []).push(r)
+  const logged = rows.filter(r => r.followed != null)
+  const follow = logged.length ? { n: logged.length, hi: wr(logged.filter(r => r.followed >= 3)), nHi: logged.filter(r => r.followed >= 3).length, lo: wr(logged.filter(r => r.followed < 3)), nLo: logged.filter(r => r.followed < 3).length } : null
+  const res = { at: new Date().toISOString(), n: rows.length, overall: wr(rows), factors,
+    verdict: Object.fromEntries(Object.entries(byCall).map(([k, v]) => [k, { wr: wr(v), n: v.length }])), follow }
+  try { localStorage.setItem('kqf_selfcheck_v1', JSON.stringify(res)) } catch {}
+  return res
+}
+function selfCheckHtml(res) {
+  const col = e => e >= 8 ? 'var(--green)' : e <= -8 ? '#E87A65' : 'var(--gray-l)'
+  const advice = f => f.nHi + f.nLo < 40 ? 'too few games to judge'
+    : f.edge >= 8 ? (f.weight ? 'tracks your wins — keep or raise its weight' : 'tracks your wins')
+    : f.edge <= -8 ? (f.weight ? 'runs BACKWARDS for you — lower its weight' : 'runs backwards for you')
+    : (f.weight ? 'no real effect — don’t lean on it' : 'no real effect')
+  let h = `<div style="font-weight:700;font-size:14px;margin-bottom:4px">🔬 Self-check — ${res.n} team games (${res.overall}% wins)</div>
+    <div class="ec-sub" style="margin-bottom:8px">Every recorded Flex / Ranked 5's game replayed through today's model. "Higher" vs "lower" = games above vs below the middle value. Small samples are noisy: treat ±8 points or less as nothing.</div>`
+  h += '<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="text-align:left;color:var(--gray-l)"><th>Signal</th><th>Higher</th><th>Lower</th><th>Read</th></tr>'
+  for (const f of res.factors) h += `<tr><td>${f.label}</td><td>${f.hi}% <span class="ec-sub">(${f.nHi})</span></td><td>${f.lo}% <span class="ec-sub">(${f.nLo})</span></td><td style="color:${col(f.edge)}">${advice(f)}</td></tr>`
+  h += '</table>'
+  const v = res.verdict, fav = v.FAVORABLE, unf = v.UNFAVORABLE
+  if (fav && unf) {
+    const ok = fav.wr - unf.wr >= 8
+    h += `<div style="margin-top:8px">Draft verdict: FAVORABLE won <b>${fav.wr}%</b> (${fav.n}), UNFAVORABLE <b>${unf.wr}%</b> (${unf.n}) — ${ok ? '<span style="color:var(--green)">it works now; it could be shown again</span>' : '<span style="color:#E87A65">still not reliable; keep it hidden</span>'}.</div>`
+  }
+  if (res.follow) h += `<div style="margin-top:6px">Following the tool (3+ of our picks from its top 3): <b>${res.follow.hi ?? '—'}%</b> wins (${res.follow.nHi}) vs <b>${res.follow.lo ?? '—'}%</b> (${res.follow.nLo}) when we didn't. <span class="ec-sub">${res.follow.n} games logged so far.</span></div>`
+  else h += `<div style="margin-top:6px" class="ec-sub">Follow-rate: no logged games yet. Keep this page open (Flex or Ranked 5's tab) during champ select and each game's suggestions get saved automatically.</div>`
+  h += `<div class="ec-sub" style="margin-top:8px">Last run ${new Date(res.at).toLocaleString()}. Nothing changes automatically — ask Claude to apply any weight change you agree with.</div>`
+  return h
+}
+async function openSelfCheck() {
+  let box = document.getElementById('selfcheck-modal')
+  if (!box) {
+    box = document.createElement('div'); box.id = 'selfcheck-modal'
+    box.style.cssText = 'position:fixed;inset:0;background:rgba(1,10,19,.75);z-index:9999;display:flex;align-items:center;justify-content:center'
+    box.onclick = e => { if (e.target === box) box.remove() }
+    document.body.appendChild(box)
+  }
+  box.innerHTML = '<div style="background:#0A1428;border:1px solid #C89B3C55;border-radius:8px;padding:16px;max-width:680px;width:92%;max-height:85vh;overflow:auto;color:#F0E6D2">Replaying your games…</div>'
+  const res = await runSelfCheck()
+  box.firstChild.innerHTML = selfCheckHtml(res) + '<div style="text-align:right;margin-top:10px"><button class="btn" onclick="document.getElementById(\'selfcheck-modal\').remove()">Close</button></div>'
+  const b = document.getElementById('selfcheck-btn'); if (b) b.textContent = '🔬 Self-check'
+}
+// Weekly nudge: if the last self-check is over 7 days old, flag the button (never auto-opens
+// a modal over a live draft).
+setTimeout(() => {
+  try {
+    const last = JSON.parse(localStorage.getItem('kqf_selfcheck_v1') || 'null')
+    const days = last ? (Date.now() - Date.parse(last.at)) / 86400000 : Infinity
+    const b = document.getElementById('selfcheck-btn')
+    if (b && days >= 7) { b.textContent = '🔬 Self-check due'; b.style.borderColor = 'var(--gold)'; b.style.color = 'var(--gold)' }
+  } catch {}
+}, 3000)
 function renderSuggestions() {
   ensureCoachNotes(() => renderSuggestions())   // form notes feed pick reasons once loaded
   const sug = getSuggestions()
@@ -6009,6 +6148,7 @@ function renderSuggestions() {
   if (DS.step < order.length && order[DS.step].type === 'ban') effTab = 'bans'
   const items = effTab==='bans' ? sug.bans : sug.picks
   const isBan = effTab==='bans'
+  logSuggestionSnapshot(order, items, isBan, sug)
   let html = ''
   // Header reflects the current phase
   if (isBan) {
