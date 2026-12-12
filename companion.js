@@ -338,6 +338,19 @@ function attachVerdict(entry) {
   console.log(`✓ verdict pinned to game ${entry.gameId}: ${entry.verdict.call}`);
   return true;
 }
+// Keep EVERY Flex / Ranked 5's game forever (they're the team record + calibration data) and cap
+// only the rest (MonkeyDAdam solo/normals/ARAM). The old flat 200 cap let solo games push team
+// games out: 18 team games were lost that way by Dec 2026 (restored from a backup).
+const OTHER_CAP = 300;
+function trimDrafts(arr) {
+  let other = 0;
+  for (let i = 0; i < arr.length; i++) {
+    const m = arr[i] && arr[i].mode;
+    if (m === 'flex' || m === 'ranked5') continue;
+    if (++other > OTHER_CAP) { arr.splice(i, 1); i--; }
+  }
+  return arr;
+}
 function saveDraftEntry(entry) {
   attachVerdict(entry);   // pin the end-of-draft call before the game is written
   const all = loadDrafts();
@@ -353,7 +366,7 @@ function saveDraftEntry(entry) {
     return;   // don't add a duplicate row
   }
   all.unshift(entry);
-  if (all.length > 200) all.length = 200;
+  trimDrafts(all);
   fs.writeFileSync(DRAFTS_FILE, JSON.stringify(all, null, 2));
   console.log(`✓ captured draft (game ${entry.gameId}, ${entry.mode}${entry.result ? ', ' + entry.result : ''})`);
 }
@@ -576,7 +589,7 @@ async function reconcileMatchHistory(a, healOnlyAll = false) {
       drafts.unshift(entry); byId.set(gid, entry); watch.savedIds.add(gid); dirty = true; changed++;
       console.log(`✓ auto-saved completed game ${gid} (${entry.mode}, ${entry.result}) from match history`);
     }
-    if (dirty) { if (drafts.length > 200) drafts.length = 200; fs.writeFileSync(DRAFTS_FILE, JSON.stringify(drafts, null, 2)); }
+    if (dirty) { trimDrafts(drafts); fs.writeFileSync(DRAFTS_FILE, JSON.stringify(drafts, null, 2)); }
     return changed;
   } catch { return 0; }   // match history unavailable — try again next pass
 }

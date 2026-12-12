@@ -22,10 +22,11 @@ jobs:
         run: node scripts/refresh-opgg.js
       - name: Commit if changed
         run: |
-          if ! git diff --quiet -- champ-data.js; then
+          git add -N data/ 2>/dev/null || true
+          if ! git diff --quiet -- champ-data.js data/; then
             git config user.name "kqf-data-bot"
             git config user.email "actions@users.noreply.github.com"
-            git add champ-data.js
+            git add champ-data.js data/
             git commit -m "Daily op.gg data refresh"
             git push
           else

@@ -246,7 +246,62 @@ async function main() {
     console.log(`✗ pull looks broken (counters:${Object.keys(counters).length} stats:${Object.keys(stats).length}) — keeping the existing champ-data.js`);
     process.exit(1);
   }
-  const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counters, counterGames, synergy, synergyPos, patchNotes, stats, itero, pools, modes };
+  // ── Young-patch blend ────────────────────────────────────────────────────────────────
+  // For the first days of a patch op.gg's Diamond+ sample is tiny (26.24 day 2: 40k matchup games,
+  // 63 champs with no matchups at all, vs ~10M on a mature patch). Raw, that turns every win rate
+  // into noise. So: keep the last FULL pull in data/opgg-last-full.json, and while the new patch is
+  // thin, blend it in. Matchups blend by game count (old games discounted); champion win rates and
+  // synergies blend by days since the patch. Champions Riot changed lean harder on new data.
+  let blend = null;
+  try {
+    const LAST_FULL = path.join(__dirname, '..', 'data', 'opgg-last-full.json');
+    const totalGames = Object.values(counterGames).reduce((a, o) => a + Object.values(o).reduce((x, y) => x + y, 0), 0);
+    const curPatch = patchNotes ? patchNotes.patch : '26.' + ver.split('.')[1];
+    const FULL = 2000000;
+    if (totalGames >= FULL) {
+      fs.mkdirSync(path.dirname(LAST_FULL), { recursive: true });
+      fs.writeFileSync(LAST_FULL, JSON.stringify({ patch: curPatch, source: 'op.gg ' + TIER + ' pulled ' + new Date().toISOString().slice(0, 10), counters, counterGames, synergy, synergyPos, stats }));
+      console.log(`  full sample (${totalGames} matchup games) → saved as blend baseline for the next patch`);
+    } else if (fs.existsSync(LAST_FULL)) {
+      const old = JSON.parse(fs.readFileSync(LAST_FULL, 'utf8'));
+      const changed = (patchNotes && patchNotes.changes) || {};
+      const days = patchNotes && patchNotes.firstSeen ? Math.max(0, (Date.now() - Date.parse(patchNotes.firstSeen)) / 86400000) : 7;
+      const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+      const wNew = name => changed[name] ? clamp(days / 4, 0.5, 1) : clamp(days / 7, 0.3, 1);
+      const r2 = x => Math.round(x * 100) / 100;
+      // Matchups: old games count at 30% (10% if either champ was changed this patch).
+      for (const c of Object.keys(old.counters || {})) {
+        const oc = old.counters[c] || {}, og = (old.counterGames || {})[c] || {};
+        const nc = counters[c] || (counters[c] = {}), ng = counterGames[c] || (counterGames[c] = {});
+        for (const o of new Set([...Object.keys(oc), ...Object.keys(nc)])) {
+          const d = (changed[c] || changed[o]) ? 0.1 : 0.3;
+          const n1 = ng[o] || 0, n0 = (og[o] || 0) * d;
+          if (oc[o] == null) continue;
+          if (nc[o] == null || !n1) { nc[o] = oc[o]; ng[o] = Math.round(n0); continue; }
+          nc[o] = r2((nc[o] * n1 + oc[o] * n0) / (n1 + n0)); ng[o] = Math.round(n1 + n0);
+        }
+      }
+      // Champion role win/pick rates and synergies: weighted by patch age.
+      for (const c of Object.keys(old.stats || {})) {
+        const w = wNew(c), os = old.stats[c], ns = stats[c];
+        if (!ns) { stats[c] = os; continue; }
+        for (const role of Object.keys(ns)) {
+          const o = os[role]; if (!o) continue;
+          const n = ns[role];
+          n.wrRaw = n.wr; n.wr = r2(n.wr * w + o.wr * (1 - w)); n.pr = r2(n.pr * w + o.pr * (1 - w));
+          if (w < 0.5) { n.tier = o.tier; n.rank = o.rank; }
+        }
+      }
+      for (const c of Object.keys(old.synergy || {})) {
+        const w = wNew(c), os = old.synergy[c], ns = synergy[c] || (synergy[c] = {});
+        for (const o of Object.keys(os)) ns[o] = ns[o] == null ? os[o] : r2(ns[o] * w + os[o] * (1 - w));
+        if (!synergyPos[c] && old.synergyPos && old.synergyPos[c]) synergyPos[c] = old.synergyPos[c];
+      }
+      blend = { from: old.patch, days: r2(days), newWeight: r2(clamp(days / 7, 0.3, 1)), newWeightChanged: r2(clamp(days / 4, 0.5, 1)), rawMatchupGames: totalGames };
+      console.log(`  young patch (${totalGames} matchup games): blended with ${old.patch} — new-data weight ${blend.newWeight} (changed champs ${blend.newWeightChanged}), day ${blend.days}`);
+    }
+  } catch (e) { console.log('blend step failed (using raw pull):', e.message); }
+  const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counters, counterGames, synergy, synergyPos, patchNotes, blend, stats, itero, pools, modes };
   fs.writeFileSync(OUT, 'window.OPGG_DATA = ' + JSON.stringify(payload) + ';\n');
   console.log(`Done. counters:${okC} synergy:${okS} stats:${Object.keys(stats).length} champs. Failed slugs: ${fail.join(', ') || 'none'}`);
   console.log(`Wrote ${OUT} (${(fs.statSync(OUT).size / 1024).toFixed(0)} KB)`);
