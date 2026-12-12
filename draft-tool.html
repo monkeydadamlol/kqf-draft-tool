@@ -2247,10 +2247,15 @@ async function pollLive() {
     }
     _lastGamePhase = phase
   } catch {
-    if (_liveTimer) { clearInterval(_liveTimer); _liveTimer = null }
-    const el = document.getElementById('live-status'); if (el) el.className = 'hidden'
+    // Keep polling: the helper restarts itself in ~5 s (watchdog), and a one-off error must not
+    // end auto-fill for the rest of the night. (Stopping here once left a tab dead until F5.)
+    _liveFails = (_liveFails || 0) + 1
+    if (_liveFails >= 2) setLiveStatus('reconnecting to the live helper…', 'on')
+    return
   }
+  _liveFails = 0
 }
+var _liveFails = 0
 // ── Enemy scouting (Ranked 5's, when summoner names are visible in champ select) ──
 // Pulls each enemy summoner's op.gg ranked pool via the companion and aggregates a
 // comfort map (championId -> games/wins/who) used to TARGET-BAN their best champs.
