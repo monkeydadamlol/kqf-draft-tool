@@ -1789,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-14.soloq'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-14.adcpool'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5820,6 +5820,20 @@ function autofillPicks(used, laner, have) {
   }
   return out.sort((a, b) => b.score - a.score).slice(0, 4)
 }
+// Off-pool ADCs only when they're clearly strong in THIS spot (strong patch + winning the lane).
+function offPoolAdcs(used, laner, x, have) {
+  const out = []
+  for (const c of CHAMP_LIST) {
+    if (used.has(c.id) || have.has(c.id) || ADC_POOL.includes(c.name) || !champRoles(c.id).has('adc')) continue
+    const m = metaForRole(c.id, 'adc')
+    const lw = laner ? oppWinRate(c.name, CHAMPS[laner].name) : null
+    if (m.score < 0.7 || (lw != null && lw < 52) || (lw == null && laner)) continue
+    const lane = lw != null ? Math.max(0, Math.min(1, (lw - 44) / 12)) : blindSafety(c.id, 'adc').score
+    out.push({ id: c.id, score: Math.round((m.score * 0.5 + lane * 0.5) * 72), inRole: true, safety: { t: '⭐ off-pool, strong here', c: '#E8B465' },
+      reason: `Not in your pool, but strong right now${lw != null ? ` and <b>${lw.toFixed(1)}%</b> vs ${CHAMPS[laner].name}` : ''}. Only if you're comfortable on it.`, sub: 'off-pool' })
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 2)
+}
 // Pre-draft board: your best champs for the role you're on, with this patch's read on each.
 function soloBoardHtml() {
   const best = soloBest(soloRole, 6)
@@ -5832,6 +5846,87 @@ function soloBoardHtml() {
     return `<div class="wc-item"><b>${esc(c.name)}</b> · you ${e.winRate}% over ${e.games}g · patch ${d.wr != null ? d.wr.toFixed(1) + '%' : '—'} · ${tag}${chip}</div>`
   }).join('')
   return `<div class="wc-block b"><div class="wc-lbl">🏹 Your best in ${soloRole.toUpperCase()} · patch ${PATCH}</div>${rows}<div class="wc-item" style="color:var(--gray-l)">Blind-safe champs are your first-pick options; "counterpick only" champs wait until you see your laner.</div></div>`
+}
+// ── ADAM'S ADC POOL RULES (his own words, 2026-12-14) ───────────────────────────────────
+// Pool in his order: MF, Jinx, Yunara, Xayah, Ezreal, Ziggs, Ashe. Each rule adds a nudge and a
+// reason line; other ADCs can still surface as "off-pool" when they're clearly strong right then.
+const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs', 'Ashe']
+const HOOK_SUPPORTS = new Set(['Pyke', 'Blitzcrank', 'Thresh', 'Nautilus'])
+const ROAM_OR_WEAK_EARLY_SUPPORTS = new Set(['Bard', 'Pyke', 'Rakan', 'Yuumi', 'Sona', 'Soraka', 'Taric', 'Zilean'])
+function adcContext(allyPicks, enemyPicks) {
+  const nm = id => CHAMPS[id]?.name
+  const enemyNames = new Set(enemyPicks.map(nm))
+  const eprof = enemyPicks.length ? profileOfIds(enemyPicks) : null
+  const es = (eprof && eprof.sc) || {}
+  const eDive = (es.diver || 0) + (es.skirmisher || 0) + ((eprof && eprof.assassins) || 0)
+  const allySup = nm(champInRole(mySide, 'support'))
+  const eSupId = enemyPicks.find(id => champRoles(id).has('support') && !champRoles(id).has('adc'))
+  const eAdcId = enemyPicks.find(id => champRoles(id).has('adc'))
+  const allyAP = allyPicks.filter(id => CHAMPS[id] && dmgType(CHAMPS[id]) === 'AP').length
+  return { enemyNames, eDive, eFront: (eprof && eprof.frontline) || 0, ePoke: (eprof && eprof.poke) || 0,
+    allySup, eSup: nm(eSupId), eAdc: eAdcId, allyAP, allyN: allyPicks.length,
+    blind: !allySup && !eAdcId && !eSupId }
+}
+function adcRules(name, x) {
+  let adj = 0; const why = []
+  const add = (v, t) => { adj += v; if (t) why.push(t) }
+  if (ADC_POOL.includes(name)) add(0.04)
+  else add(-0.12)   // not in the pool you play — only surfaces via the off-pool rule
+  if (x.blind && (name === 'Miss Fortune' || name === 'Ezreal')) add(0.08, 'Your best blind pick.')
+  switch (name) {
+    case 'Miss Fortune':
+      if (x.enemyNames.has('Yasuo')) add(-0.14, 'Yasuo windwall eats your ult and Q.')
+      if (x.enemyNames.has('Braum')) add(-0.12, 'Braum blocks your ult and bounces.')
+      if (x.eFront >= 3) add(-0.12, 'Heavy tank comp: not a good MF game.')
+      break
+    case 'Jinx':
+      if ((x.ePoke >= 2 || x.eFront >= 2) && x.eDive < 2) add(0.10, 'You need range here: Jinx outranges and shreds a frontline.')
+      if (x.eDive >= 3) add(-0.10, 'Heavy dive onto an immobile Jinx: risky.')
+      if (x.allySup && ROAM_OR_WEAK_EARLY_SUPPORTS.has(x.allySup)) add(-0.06, `Hard lane with a ${x.allySup} who may not hold early.`)
+      break
+    case 'Xayah':
+      if (x.eDive >= 2) add(0.22, 'Their dive can reach your backline: Xayah R dodges it and roots them.')
+      break
+    case 'Ziggs':
+      if (x.allyN >= 3 && x.allyAP === 0) add(0.26, 'Your team has no AP yet: Ziggs gives magic damage and scales.')
+      break
+    case 'Yunara':
+      add(0.08, 'One of your best right now.')
+      if (x.allySup === 'Lulu') add(0.14, 'Lulu + Yunara is your favourite duo.')
+      if (x.allySup && ROAM_OR_WEAK_EARLY_SUPPORTS.has(x.allySup)) add(-0.06, `Hard lane with a ${x.allySup} who may not hold early.`)
+      break
+    case 'Ashe':
+      if (x.allySup === 'Seraphine') add(0.12, 'Ashe + Seraphine is a strong pairing for you.')
+      break
+    case 'Ezreal':
+      if (x.eDive >= 2) add(0.08, 'Safe into their dive: you can play back.')
+      if (x.eSup && HOOK_SUPPORTS.has(x.eSup)) add(0.12, `Their ${x.eSup} hooks: Ezreal can stay back and stay safe.`)
+      if (x.allySup && ROAM_OR_WEAK_EARLY_SUPPORTS.has(x.allySup)) add(0.12, `Your ${x.allySup} may roam or be weak early: Ezreal survives that lane.`)
+      break
+  }
+  if (x.allySup === 'Nautilus' || x.allySup === 'Leona') if (ADC_POOL.includes(name)) add(0.02)
+  return { adj, why }
+}
+// ADC bans in solo (his rule): ban overpowered champs and ones that easily kill an ADC, or Lulu.
+function adcBans(pool, used) {
+  const own = new Set((pool || []).filter(e => e.games >= 8).map(e => e.championId).concat(ADC_POOL.map(n => NAME_ID[n]).filter(Boolean)))
+  const out = []
+  for (const c of CHAMP_LIST) {
+    if (used.has(c.id) || own.has(c.id)) continue
+    const st = champStats(c.id); if (!st) continue
+    let best = null; for (const r in st) if (!best || st[r].roleRate > best.roleRate) best = st[r]
+    if (!best) continue
+    const sc = subclassOf(c.id)
+    const killer = ['assassin', 'diver', 'skirmisher', 'catcher'].includes(sc) || c.tags.includes('Assassin')
+    const strength = Math.max(0, Math.min(1, (best.wr - 49) / 4))
+    const presence = Math.min(1, (best.pr || 0) / 8)
+    let score = strength * 0.5 + presence * 0.2 + (killer ? 0.3 : 0)
+    let why = killer ? 'kills ADCs easily' : 'overpowered right now'
+    if (c.name === 'Lulu') { score = Math.max(score + 0.5, 0.9); why = 'enables hypercarries you hate laning against (Aphelios, Kog, Yunara)' }
+    if (!killer && c.name !== 'Lulu' && strength < 0.6) continue
+    out.push({ id: c.id, score: Math.round(score * 100), sub: why, reason: `Ban: ${why} · ${best.wr.toFixed(1)}% win rate, ${(best.pr || 0).toFixed(1)}% pick rate.` })
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 8)
 }
 function getSoloSuggestions(allyPicks, enemyPicks, used) {
   const me = roster.find(p => p.name === SOLO_PLAYER)
@@ -5848,7 +5943,9 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   const boomIds = new Set()
   if (_coworkStats && _coworkStats.adam) for (const a in _coworkStats.adam) for (const bid of ((_coworkStats.adam[a] || {})._boombust || [])) boomIds.add(+bid)
 
+  const adcX = soloRole === 'adc' ? adcContext(allyPicks, enemyPicks) : null
   for (const e of pool) {
+    let adcWhy = []
     const c = CHAMPS[e.championId]
     // Role check is DATA-driven (op.gg role rates) so a champ only shows in roles it
     // actually plays. Tags are a last resort only when we have no role data at all
@@ -5858,7 +5955,8 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
     // Familiarity from this player's own games + win rate (blended with recent form)
     let ewr = e.winRate
     if (e.recentGames >= 3) ewr = Math.round(e.winRate * 0.5 + e.recentWR * 0.5)
-    const fam     = Math.min(1, (e.games / 25) * 0.6 + (ewr / 100) * 0.4)
+    let fam       = Math.min(1, (e.games / 25) * 0.6 + (ewr / 100) * 0.4)
+    if (isAdamish() && soloRole === 'adc' && ADC_POOL.includes(c.name)) fam = Math.max(fam, 0.62)   // your declared pool: treat as comfortable
     // SOLO MATCHUPS (Dec 2026): with the enemy laner visible, use op.gg's real lane win rate
     // (Diamond+, sample-shrunk); before they're visible, how safe the champ is to blind-pick.
     // Class-based counterScore is only the fallback when there's no data.
@@ -5894,8 +5992,9 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
       if (etp === 'high' && answersHighThreat(c.id, soloRole)) bracketAdj += 0.05                 // B2: match the threat profile
       else if (etp === 'low' && answersLowThreat(c.id)) bracketAdj += 0.05
       // Holy-trinity ADC defaults + mastery gating (concepts spec §4).
-      if (soloRole === 'adc' && ccS && ccS.trinity) bracketAdj += 0.06
-      if (ccS && ccS.executionCost === 'high' && (e ? e.games || 0 : 0) < 8) bracketAdj -= 0.12
+      if (soloRole === 'adc' && ccS && ccS.trinity && mainTab !== 'soloq') bracketAdj += 0.06   // Solo Queue tab uses Adam's own pool rules instead
+      if (ccS && ccS.executionCost === 'high' && (e ? e.games || 0 : 0) < 8 && !(soloRole === 'adc' && ADC_POOL.includes(c.name))) bracketAdj -= 0.12
+      if (soloRole === 'adc') { const ar = adcRules(c.name, adcX); bracketAdj += ar.adj; adcWhy = ar.why }
     }
     let score = soloPure
       ? fam * 0.45 + counter * 0.30 + m.score * 0.18 + muBoost + bracketAdj - cByPen
@@ -5903,6 +6002,7 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
     const sc100 = Math.max(0, Math.round(score * 100))
     let reason = generatePickReason(c, me, e, allyPicks, enemyPicks)
     if (laneWr != null) reason = `Lane: <b>${laneWr.toFixed(1)}%</b> vs ${CHAMPS[laner].name} (op.gg Diamond+). ` + (reason || '')
+    if (adcWhy.length) reason = '🎯 ' + adcWhy.join(' ') + ' ' + (reason || '')
     if (muNote) reason = reason ? reason + ' ' + muNote : muNote
     const sub = e.games ? `${ewr}% over ${e.games} of your games` : ''
     // Counterpick-only / trap-card tags (coach-video spec): a heavily-counterable champ should
@@ -5911,13 +6011,13 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
     if (soloPure) {
       const bs2 = blindSafety(c.id, soloRole)
       if (!laner && bs2.hardCounters >= 3) safety = { t: '⚠ counterpick-only', c: '#E87A65' }
-      else if (m.score < 0.35 && (m.pr || 0) > 8) safety = { t: '🃏 trap card', c: '#E8B465' }
+      else if (m.score < 0.35 && (m.pr || 0) > 8 && !(soloRole === 'adc' && ADC_POOL.includes(c.name))) safety = { t: '🃏 trap card', c: '#E8B465' }
       else if (boomIds.has(c.id)) safety = { t: '🎢 boom-bust', c: '#E8B465' }   // B4: your own variance says coin-flip
-      if (!safety && ccS && ccS.executionCost === 'high' && (e ? e.games || 0 : 0) < 8) safety = { t: '🔒 needs mastery', c: '#E87A65' }
+      if (!safety && ccS && ccS.executionCost === 'high' && (e ? e.games || 0 : 0) < 8 && !(soloRole === 'adc' && ADC_POOL.includes(c.name))) safety = { t: '🔒 needs mastery', c: '#E87A65' }
       // B2: the reason says which threat profile this answers.
       if (etp === 'high' && answersHighThreat(c.id, soloRole)) reason = (reason ? reason + ' ' : '') + 'Their comp is HIGH threat — this stays safe and self-sufficient into the dive.'
       else if (etp === 'low' && answersLowThreat(c.id)) reason = (reason ? reason + ' ' : '') + 'Their comp is LOW threat — stat-stick it and out-scale.'
-      if (soloRole === 'adc' && ccS && ccS.trinity) reason = '👑 Holy-trinity ADC — the default pick family. ' + (reason || '')
+      if (soloRole === 'adc' && ccS && ccS.trinity && mainTab !== 'soloq') reason = '👑 Holy-trinity ADC — the default pick family. ' + (reason || '')
       if (ccS && ccS.winsBy) reason = (reason ? reason + ' ' : '') + '📖 ' + ccS.winsBy
     }
     picks.push({ id: c.id, score: sc100, reason, sub, inRole, safety })
@@ -5930,12 +6030,13 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   if (isAdamish()) {
     const real = list.filter(p => { const e = pool.find(x => x.championId === p.id); return e && e.games >= 5 })
     if (real.length < 2) for (const a of autofillPicks(used, laner, new Set(list.map(p => p.id)))) list.push(a)
+    if (soloRole === 'adc') for (const a of offPoolAdcs(used, laner, adcX, new Set(list.map(p => p.id)))) list.push(a)
   }
   if (!list.length) list = picks
   list.sort((a, b) => b.score - a.score)
   assignRelativeVerdicts(list)
   if (list.length) list[0].best = true
-  return { picks: list.slice(0, 8), bans: isAdamish() ? soloBans(pool, used) : [], roles: [soloRole] }
+  return { picks: list.slice(0, 8), bans: isAdamish() ? (soloRole === 'adc' ? adcBans(pool, used) : soloBans(pool, used)) : [], roles: [soloRole] }
 }
 
 // ARAM / Arena / URF suggestions (MonkeyDAdam tab): no lanes to win — rank every champ by
