@@ -1789,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-14.toppool'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-14.toppool2'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5856,11 +5856,11 @@ function soloBoardHtml() {
 const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs', 'Ashe']
 // TOP (secondary role): Mundo and Ryze are his best; the rest he plays by what fits the draft
 // and the enemy top, so the lane matchup carries extra weight here.
-const TOP_POOL = ['Dr. Mundo', 'Ryze', "K'Sante", 'Malphite', 'Ornn', 'Nasus', 'Sion', 'Renekton', 'Mordekaiser', 'Yorick']
+const TOP_POOL = ['Dr. Mundo', 'Ryze', "K'Sante", 'Malphite', 'Ornn', 'Nasus', 'Sion', 'Renekton', 'Mordekaiser', 'Yorick', 'Gwen', 'Volibear']
 const SOLO_POOLS = { adc: ADC_POOL, top: TOP_POOL }
 function inDeclaredPool(name) { return isAdamish() && (SOLO_POOLS[soloRole] || []).includes(name) }
-const TOP_TANKS = new Set(['Dr. Mundo', "K'Sante", 'Malphite', 'Ornn', 'Sion'])
-const TOP_AP = new Set(['Ryze', 'Mordekaiser', 'Malphite'])
+const TOP_TANKS = new Set(['Dr. Mundo', "K'Sante", 'Malphite', 'Ornn', 'Sion', 'Volibear'])
+const TOP_AP = new Set(['Ryze', 'Mordekaiser', 'Malphite', 'Gwen'])
 function topRules(name, x, laneWr) {
   let adj = 0; const why = []
   const add = (v, t) => { adj += v; if (t) why.push(t) }
@@ -5871,6 +5871,7 @@ function topRules(name, x, laneWr) {
   if (x.allyN >= 2 && x.allyFront === 0 && TOP_TANKS.has(name)) add(0.10, 'Your team has no frontline yet: you be the tank.')
   if (x.allyN >= 3 && x.allyAP === 0 && TOP_AP.has(name)) add(0.10, 'Your team has no AP yet: this gives magic damage.')
   if (name === 'Malphite' && x.enemyAD >= 3) add(0.12, 'Their team is mostly AD: Malphite stacks armor and shuts them down.')
+  if (name === 'Gwen' && x.enemyTanks >= 2) add(0.12, 'Their team is tanky: Gwen shreds tanks.')
   if ((name === 'Mordekaiser' || name === 'Ryze') && x.enemyTanks >= 3) add(0.06, 'Their team is tanky: you deal with tanks well.')
   return { adj, why }
 }
