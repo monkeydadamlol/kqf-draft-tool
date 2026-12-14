@@ -1789,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-14.toppool2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-14.toppool3'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5777,7 +5777,7 @@ function soloBest(role, n) {
 function soloBans(pool, used) {
   let mine = soloBest(soloRole, 3)
   // his declared best (top: Mundo, Ryze) lead when he has few games in the role
-  const decl = (SOLO_POOLS[soloRole] || []).slice(0, soloRole === 'top' ? 2 : 3).map(n => NAME_ID[n]).filter(Boolean)
+  const decl = (SOLO_POOLS[soloRole] || []).slice(0, 3).map(n => NAME_ID[n]).filter(Boolean)
   if (isAdamish() && decl.length && mine.length < 2) mine = decl.map(id => (mine.find(e => e.championId === id) || { championId: id, games: 10 }))
   if (!mine.length) return []
   const ownPool = new Set((pool || []).filter(e => e.games >= 8).map(e => e.championId).concat(soloBest(soloRole, 6).map(e => e.championId), (SOLO_POOLS[soloRole] || []).map(n => NAME_ID[n]).filter(Boolean)))
@@ -5854,9 +5854,9 @@ function soloBoardHtml() {
 // Pool in his order: MF, Jinx, Yunara, Xayah, Ezreal, Ziggs, Ashe. Each rule adds a nudge and a
 // reason line; other ADCs can still surface as "off-pool" when they're clearly strong right then.
 const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs', 'Ashe']
-// TOP (secondary role): Mundo and Ryze are his best; the rest he plays by what fits the draft
+// TOP (secondary role): Mundo, Ryze and Malphite are his easiest/best; the rest he plays by what fits the draft
 // and the enemy top, so the lane matchup carries extra weight here.
-const TOP_POOL = ['Dr. Mundo', 'Ryze', "K'Sante", 'Malphite', 'Ornn', 'Nasus', 'Sion', 'Renekton', 'Mordekaiser', 'Yorick', 'Gwen', 'Volibear']
+const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Ornn', 'Nasus', 'Sion', 'Renekton', 'Mordekaiser', 'Yorick', 'Gwen', 'Volibear']
 const SOLO_POOLS = { adc: ADC_POOL, top: TOP_POOL }
 function inDeclaredPool(name) { return isAdamish() && (SOLO_POOLS[soloRole] || []).includes(name) }
 const TOP_TANKS = new Set(['Dr. Mundo', "K'Sante", 'Malphite', 'Ornn', 'Sion', 'Volibear'])
@@ -5866,7 +5866,7 @@ function topRules(name, x, laneWr) {
   const add = (v, t) => { adj += v; if (t) why.push(t) }
   if (!TOP_POOL.includes(name)) return { adj: -0.12, why }
   add(0.04)
-  if (name === 'Dr. Mundo' || name === 'Ryze') add(x.blind ? 0.10 : 0.05, x.blind ? 'One of your best tops: safe to lock blind.' : 'One of your best tops.')
+  if (name === 'Dr. Mundo' || name === 'Ryze' || name === 'Malphite') add(x.blind ? 0.10 : 0.05, x.blind ? 'One of your best tops: safe to lock blind.' : 'One of your best tops.')
   if (laneWr != null) add((laneWr - 50) * 0.012)   // he picks top by matchup: lean on the lane number
   if (x.allyN >= 2 && x.allyFront === 0 && TOP_TANKS.has(name)) add(0.10, 'Your team has no frontline yet: you be the tank.')
   if (x.allyN >= 3 && x.allyAP === 0 && TOP_AP.has(name)) add(0.10, 'Your team has no AP yet: this gives magic damage.')
