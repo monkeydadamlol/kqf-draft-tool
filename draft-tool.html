@@ -1789,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-06.video'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-14.soloq'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5763,6 +5763,76 @@ function soloMatchupRec(myChampId, vsChampId) {
   if (!r || !r[0]) return null
   return { g: r[0], w: r[1], l: r[0] - r[1], wr: Math.round(r[1] / r[0] * 100) }
 }
+// ── SOLO QUEUE HELPERS (Dec 2026) ───────────────────────────────────────────────────────
+// Your best champs in a role: pool entries that play the role, ranked by your record + games.
+function soloBest(role, n) {
+  const me = roster.find(p => p.name === SOLO_PLAYER)
+  return (me?.pool || []).filter(e => CHAMPS[e.championId] && champRoles(e.championId).has(role) && e.games >= 3)
+    .map(e => ({ e, k: Math.min(1, e.games / 30) * 0.5 + (e.winRate / 100) * 0.5 }))
+    .sort((a, b) => b.k - a.k).slice(0, n).map(x => x.e)
+}
+// Bans in solo queue: what beats YOUR likely picks in this role (op.gg lane win rate, weighted by
+// how often you'll actually see it), plus raw strength in the role. Your own solo record vs it
+// counts when there's one.
+function soloBans(pool, used) {
+  const mine = soloBest(soloRole, 3)
+  if (!mine.length) return []
+  const ownPool = new Set((pool || []).filter(e => e.games >= 8).map(e => e.championId).concat(soloBest(soloRole, 6).map(e => e.championId)))
+  const out = []
+  for (const c of CHAMP_LIST) {
+    if (used.has(c.id) || !champRoles(c.id).has(soloRole) || ownPool.has(c.id)) continue   // never ban a champ you play
+    const st = champStats(c.id), d = st && st[soloRole]
+    if (!d) continue
+    let tw = 0, wsum = 0, worst = null
+    for (const e of mine) {
+      const myWr = oppWinRate(CHAMPS[e.championId].name, c.name); if (myWr == null) continue
+      const w = e.games; tw += (50 - myWr) * w; wsum += w
+      if (!worst || myWr < worst.wr) worst = { name: CHAMPS[e.championId].name, wr: myWr }
+    }
+    const threat = wsum ? tw / wsum : 0                        // + = it beats your champs
+    const presence = Math.min(1, (d.pr || 0) / 8)              // you'll actually face it
+    let rec = null
+    for (const e of mine) { const r = soloMatchupRec(e.championId, c.id); if (r && r.g >= 2) { rec = r; break } }
+    const recAdj = rec ? ((50 - rec.wr) / 50) * 0.15 * Math.min(1, rec.g / 5) : 0
+    const strength = Math.max(0, Math.min(1, (d.wr - 48) / 5))
+    const score = (Math.max(0, threat) / 4) * 0.55 + strength * 0.25 * presence + presence * 0.2 + recAdj
+    if (threat <= 0 && strength < 0.6) continue
+    const bits = []
+    if (worst && worst.wr < 50) bits.push(`your ${worst.name} is <b>${worst.wr.toFixed(1)}%</b> into it`)
+    bits.push(`${d.wr.toFixed(1)}% win rate, ${d.pr.toFixed(1)}% pick rate in ${soloRole.toUpperCase()}`)
+    if (rec) bits.push(`your solo record vs it: ${rec.w}-${rec.l}`)
+    out.push({ id: c.id, score: Math.round(score * 100), reason: 'Ban: ' + bits.join(' · ') + '.', sub: `beats your ${mine.map(e => CHAMPS[e.championId].name).join('/')}` })
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 8)
+}
+// Off-role fallback: strong + blind-safe + not mechanically demanding, in the role you got.
+function autofillPicks(used, laner, have) {
+  const out = []
+  for (const c of CHAMP_LIST) {
+    if (used.has(c.id) || have.has(c.id) || !champRoles(c.id).has(soloRole)) continue
+    const cc = conceptOf(c.id); if (cc && cc.executionCost === 'high') continue
+    const m = metaForRole(c.id, soloRole), bs = blindSafety(c.id, soloRole)
+    const lw = laner ? oppWinRate(c.name, CHAMPS[laner].name) : null
+    const lane = lw != null ? Math.max(0, Math.min(1, (lw - 44) / 12)) : bs.score
+    const score = m.score * 0.5 + lane * 0.35 + bs.score * 0.15
+    out.push({ id: c.id, score: Math.round(score * 70), inRole: true, safety: { t: '🧭 autofill pick', c: '#8EB7E8' },
+      reason: `Off-role safe pick: strong this patch, simple to play${lw != null ? `, ${lw.toFixed(1)}% vs ${CHAMPS[laner].name}` : ', safe to blind-pick'}.`, sub: 'not in your pool' })
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 4)
+}
+// Pre-draft board: your best champs for the role you're on, with this patch's read on each.
+function soloBoardHtml() {
+  const best = soloBest(soloRole, 6)
+  if (!best.length) return `<div class="wc-block b"><div class="wc-lbl">Your best in ${soloRole.toUpperCase()}</div><div class="wc-item">No champs with 3+ games in this role. Suggestions will use autofill-safe picks.</div></div>`
+  const rows = best.map(e => {
+    const c = CHAMPS[e.championId], d = (champStats(c.id) || {})[soloRole] || {}, bs = blindSafety(c.id, soloRole), pc = patchChange(c.id)
+    const tag = bs.hardCounters >= 3 ? '<span style="color:#E87A65">counterpick only</span>' : bs.score >= 0.55 ? '<span style="color:var(--green)">blind-safe</span>' : 'fine blind'
+    const pk = pc && pc.kind
+    const chip = pk ? ` <span style="color:${pk === 'nerf' ? '#E87A65' : pk === 'buff' ? 'var(--green)' : 'var(--gray-l)'}">${pk === 'nerf' ? 'nerfed' : pk === 'buff' ? 'buffed' : 'changed'} ${pc.patch}</span>` : ''
+    return `<div class="wc-item"><b>${esc(c.name)}</b> · you ${e.winRate}% over ${e.games}g · patch ${d.wr != null ? d.wr.toFixed(1) + '%' : '—'} · ${tag}${chip}</div>`
+  }).join('')
+  return `<div class="wc-block b"><div class="wc-lbl">🏹 Your best in ${soloRole.toUpperCase()} · patch ${PATCH}</div>${rows}<div class="wc-item" style="color:var(--gray-l)">Blind-safe champs are your first-pick options; "counterpick only" champs wait until you see your laner.</div></div>`
+}
 function getSoloSuggestions(allyPicks, enemyPicks, used) {
   const me = roster.find(p => p.name === SOLO_PLAYER)
   const pool = (me?.pool || []).filter(e => !used.has(e.championId) && CHAMPS[e.championId])
@@ -5789,7 +5859,15 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
     let ewr = e.winRate
     if (e.recentGames >= 3) ewr = Math.round(e.winRate * 0.5 + e.recentWR * 0.5)
     const fam     = Math.min(1, (e.games / 25) * 0.6 + (ewr / 100) * 0.4)
-    const counter = counterScore(c, enemyPicks)
+    // SOLO MATCHUPS (Dec 2026): with the enemy laner visible, use op.gg's real lane win rate
+    // (Diamond+, sample-shrunk); before they're visible, how safe the champ is to blind-pick.
+    // Class-based counterScore is only the fallback when there's no data.
+    let counter = counterScore(c, enemyPicks), laneWr = null
+    if (isAdamish()) {
+      laneWr = laner ? oppWinRate(c.name, CHAMPS[laner].name) : null
+      if (laneWr != null) counter = Math.max(0, Math.min(1, (laneWr - 44) / 12))
+      else if (!laner) counter = blindSafety(c.id, soloRole).score
+    }
     const comp    = compNeed(c, allyPicks)
     const m       = metaForRole(c.id, soloRole)   // current-patch strength in the role
     const syn = synergyScore(c.id, allyPicks)
@@ -5824,6 +5902,7 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
       : fam * 0.40 + counter * 0.24 + m.score * 0.14 + comp * 0.12 + syn * 0.10 + muBoost - cByPen
     const sc100 = Math.max(0, Math.round(score * 100))
     let reason = generatePickReason(c, me, e, allyPicks, enemyPicks)
+    if (laneWr != null) reason = `Lane: <b>${laneWr.toFixed(1)}%</b> vs ${CHAMPS[laner].name} (op.gg Diamond+). ` + (reason || '')
     if (muNote) reason = reason ? reason + ' ' + muNote : muNote
     const sub = e.games ? `${ewr}% over ${e.games} of your games` : ''
     // Counterpick-only / trap-card tags (coach-video spec): a heavily-counterable champ should
@@ -5847,11 +5926,16 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   // Only recommend champs that actually play the chosen role (playing mid → no ADCs).
   // Fall back to the full pool only if the player has nothing in-role.
   let list = picks.filter(p => p.inRole)
+  // AUTOFILL: off-role with a thin pool → add strong, blind-safe, easy champs for the role.
+  if (isAdamish()) {
+    const real = list.filter(p => { const e = pool.find(x => x.championId === p.id); return e && e.games >= 5 })
+    if (real.length < 2) for (const a of autofillPicks(used, laner, new Set(list.map(p => p.id)))) list.push(a)
+  }
   if (!list.length) list = picks
   list.sort((a, b) => b.score - a.score)
   assignRelativeVerdicts(list)
   if (list.length) list[0].best = true
-  return { picks: list.slice(0, 8), bans: [], roles: [soloRole] }
+  return { picks: list.slice(0, 8), bans: isAdamish() ? soloBans(pool, used) : [], roles: [soloRole] }
 }
 
 // ARAM / Arena / URF suggestions (MonkeyDAdam tab): no lanes to win — rank every champ by
@@ -6943,6 +7027,7 @@ function renderComp() {
     let html = ''
     // B5 (spec): MonkeyDAdam tab pre-game tag — hard game / good game for HIS champ vs the
     // enemy comp, with the why and the macro adjustment. Expected-hard prevents tilt.
+    if (isAdamish() && !_liveNoDraft && !DS[mySide].picks[ALL_ROLES.indexOf(soloRole)]) html += soloBoardHtml()
     if (isAdamish()) {
       const myChamp = DS[mySide].picks[ALL_ROLES.indexOf(soloRole)] || DS[mySide].picks.find(Boolean)
       if (myChamp && e.n >= 3) {
