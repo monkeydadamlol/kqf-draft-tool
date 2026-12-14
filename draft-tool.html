@@ -1789,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-14.toppool4'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-14.toppool5'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5873,6 +5873,8 @@ function topRules(name, x, laneWr) {
   if (laneWr != null) add((laneWr - 50) * 0.012)   // he picks top by matchup: lean on the lane number
   if (x.allyN >= 2 && x.allyFront === 0 && TOP_TANKS.has(name)) add(0.10, 'Your team has no frontline yet: you be the tank.')
   if (x.allyN >= 3 && x.allyAP === 0 && TOP_AP.has(name)) add(0.10, 'Your team has no AP yet: this gives magic damage.')
+  if (name === 'Malphite' && x.enemyNames.has('Sylas')) add(-0.25, 'Sylas steals your ult: avoid Malphite.')
+  if (name === 'Malphite' && x.blind) add(-0.06, 'Don\'t blind Malphite: a Sylas or bad matchup can auto-lose it.')
   if (name === 'Malphite' && x.enemyAD >= 3) add(0.12, 'Their team is mostly AD: Malphite stacks armor and shuts them down.')
   if (name === 'Gwen' && x.enemyTanks >= 2) add(0.12, 'Their team is tanky: Gwen shreds tanks.')
   if ((name === 'Mordekaiser' || name === 'Ryze') && x.enemyTanks >= 3) add(0.06, 'Their team is tanky: you deal with tanks well.')
