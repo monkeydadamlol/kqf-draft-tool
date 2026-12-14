@@ -1789,7 +1789,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-14.toppool3'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-14.toppool4'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5866,7 +5866,10 @@ function topRules(name, x, laneWr) {
   const add = (v, t) => { adj += v; if (t) why.push(t) }
   if (!TOP_POOL.includes(name)) return { adj: -0.12, why }
   add(0.04)
-  if (name === 'Dr. Mundo' || name === 'Ryze' || name === 'Malphite') add(x.blind ? 0.10 : 0.05, x.blind ? 'One of your best tops: safe to lock blind.' : 'One of your best tops.')
+  if (name === 'Dr. Mundo' || name === 'Ryze' || name === 'Malphite') add(0.05, 'One of your easiest tops.')
+  // Blind (enemy top not locked): he doesn't want to blind a champ with hard counters, so
+  // rank by how few hard counters it has this patch rather than by comfort alone.
+  if (x.blind) { const bs = blindSafety(NAME_ID[name], 'top'); add((bs.score - 0.5) * 0.3, bs.score >= 0.65 ? 'Safe to blind: few hard counters this patch.' : bs.score < 0.4 ? 'Risky blind: has hard counters. Better saved for a counterpick.' : '') }
   if (laneWr != null) add((laneWr - 50) * 0.012)   // he picks top by matchup: lean on the lane number
   if (x.allyN >= 2 && x.allyFront === 0 && TOP_TANKS.has(name)) add(0.10, 'Your team has no frontline yet: you be the tank.')
   if (x.allyN >= 3 && x.allyAP === 0 && TOP_AP.has(name)) add(0.10, 'Your team has no AP yet: this gives magic damage.')
