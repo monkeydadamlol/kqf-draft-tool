@@ -455,7 +455,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
   <div class="main-tabs">
     <div class="main-tab active" onclick="switchMainTab('flex')">Flex Queue</div>
     <div class="main-tab" onclick="switchMainTab('ranked5')">Ranked 5's</div>
-    <div class="main-tab" onclick="switchMainTab('adam')" title="Adam's games without the full team — solo/duo, partial-stack flex, normals, ARAM. Tracks only MonkeyDAdam.">MonkeyDAdam</div>
+    <div class="main-tab" onclick="switchMainTab('adam')" title="Norms: every non-ranked game — Normal Draft/Blind, Quickplay, Swiftplay, ARAM, Arena, URF, Clash. Your accounts plus known accounts in your lobbies. Ranked games live in Solo Queue / Flex / Ranked 5's.">Norms</div>
     <div class="main-tab" onclick="switchMainTab('soloq')" title="Ranked Solo/Duo only — your games plus whoever you duo with. Same tracker, stats and picks as the other tabs.">Solo Queue</div>
     <div class="main-tab" onclick="switchMainTab('practice')" title="Sandbox — mess around with drafts. Never auto-pulls or affects stats.">Practice</div>
   </div>
@@ -777,21 +777,23 @@ const COUNTERS = {
 // op.gg, resolved to ids at runtime via NAME_TO_ID. This is the AUTHORITATIVE source
 // for lane matchups; the curated COUNTERS map is only a fallback for champs not yet
 // covered here. Expanded daily by the refresh routine.
+// 2026-12-22: lose/win were swapped (same op.gg win_rate mix-up as the daily data); fixed and
+// re-checked against u.gg (Ahri beats Ezreal/Orianna/Cassiopeia, loses to Annie/Vex/Katarina).
 const OPGG_COUNTERS = {
-  Zed:    { lose:['Smolder','Tristana','Kassadin','Ryze','Xin Zhao','Taliyah','Brand','Azir','Aurora','Cassiopeia'],
-            win: ['Malphite','Pantheon','Gragas','Riven','Katarina','Lux','Akshan','Vex','Diana','Sylas'] },
-  Ahri:   { lose:['Smolder','Azir','Gwen','Kayle','Malphite','Orianna',"Cho'Gath",'Sion','Jayce','Riven','Ryze','Irelia','Kassadin','Anivia','Aurelion Sol','Cassiopeia',"Vel'Koz",'Brand','Swain'],
-            win: ['Gragas','Talon','Ziggs','Fizz','Annie','Vladimir','Zoe','Vex','Lux','Diana','LeBlanc','Ekko','Akshan'] },
-  Syndra: { lose:['Viktor','Orianna','Ryze','Aurelion Sol','Azir','Mel','Nunu & Willump','Smolder','Tristana'],
-            win: ['Fizz','Talon','Xerath','Irelia','Naafiri','Ekko','Sion'] },
-  Sylas:  { lose:['Malphite','Tristana','Nunu & Willump','Smolder','Mel','Irelia','Azir','Jayce','Ekko','Orianna'],
-            win: ['Riven','Veigar','Gwen','Brand','Gragas','Sion',"Vel'Koz",'Naafiri','Kayle','Cassiopeia'] },
-  Yone:   { lose:['Ryze','Naafiri','Heimerdinger','Xin Zhao','Dr. Mundo','Sion','Nasus',"Cho'Gath",'Volibear','Malzahar','Tahm Kench','Rumble','Kayle','Udyr','Varus','Trundle','Gwen','Ornn'],
-            win: ['Master Yi','Aurora','Lissandra','Jax','Vladimir','Kled','Fiora','Irelia','Jayce','Gangplank','Akali','Riven','Singed','Anivia','Quinn'] },
-  Akali:  { lose:['Viktor','Yone','Ekko','Mel','Azir','Naafiri','Cassiopeia','Kayle','Akshan','LeBlanc'],
-            win: ['Nunu & Willump','Galio','Vex','Sion','Pantheon','Gragas','Kassadin','Lissandra','Qiyana'] },
-  Yasuo:  { lose:['Tristana','Mel','Orianna','Akshan','Xin Zhao','Nunu & Willump','Naafiri','Smolder','Sylas','Zed','Ryze','LeBlanc','Irelia','Ekko','Hwei','Talon','Aurora','Qiyana','Kassadin'],
-            win: ['Annie','Riven','Lissandra'] },
+  Zed:    { win: ['Smolder','Tristana','Kassadin','Ryze','Xin Zhao','Taliyah','Brand','Azir','Aurora','Cassiopeia'],
+            lose:['Malphite','Pantheon','Gragas','Riven','Katarina','Lux','Akshan','Vex','Diana','Sylas'] },
+  Ahri:   { win: ['Smolder','Azir','Gwen','Kayle','Malphite','Orianna',"Cho'Gath",'Sion','Jayce','Riven','Ryze','Irelia','Kassadin','Anivia','Aurelion Sol','Cassiopeia',"Vel'Koz",'Brand','Swain'],
+            lose:['Gragas','Talon','Ziggs','Fizz','Annie','Vladimir','Zoe','Vex','Lux','Diana','LeBlanc','Ekko','Akshan'] },
+  Syndra: { win: ['Viktor','Orianna','Ryze','Aurelion Sol','Azir','Mel','Nunu & Willump','Smolder','Tristana'],
+            lose:['Fizz','Talon','Xerath','Irelia','Naafiri','Ekko','Sion'] },
+  Sylas:  { win: ['Malphite','Tristana','Nunu & Willump','Smolder','Mel','Irelia','Azir','Jayce','Ekko','Orianna'],
+            lose:['Riven','Veigar','Gwen','Brand','Gragas','Sion',"Vel'Koz",'Naafiri','Kayle','Cassiopeia'] },
+  Yone:   { win: ['Ryze','Naafiri','Heimerdinger','Xin Zhao','Dr. Mundo','Sion','Nasus',"Cho'Gath",'Volibear','Malzahar','Tahm Kench','Rumble','Kayle','Udyr','Varus','Trundle','Gwen','Ornn'],
+            lose:['Master Yi','Aurora','Lissandra','Jax','Vladimir','Kled','Fiora','Irelia','Jayce','Gangplank','Akali','Riven','Singed','Anivia','Quinn'] },
+  Akali:  { win: ['Viktor','Yone','Ekko','Mel','Azir','Naafiri','Cassiopeia','Kayle','Akshan','LeBlanc'],
+            lose:['Nunu & Willump','Galio','Vex','Sion','Pantheon','Gragas','Kassadin','Lissandra','Qiyana'] },
+  Yasuo:  { win: ['Tristana','Mel','Orianna','Akshan','Xin Zhao','Nunu & Willump','Naafiri','Smolder','Sylas','Zed','Ryze','LeBlanc','Irelia','Ekko','Hwei','Talon','Aurora','Qiyana','Kassadin'],
+            lose:['Annie','Riven','Lissandra'] },
 }
 // Pull a win rate toward 50% by how few games back it (Bayesian shrinkage): with K games of
 // "prior", a 250-game 56% matchup reads ~52.7% while a 3,000-game 54% one stays ~53.6%. The
@@ -1590,11 +1592,16 @@ let mainTab = 'flex'   // flex | ranked5 | adam (MonkeyDAdam — Adam's non-full
 // The store/stats bucket + label for the current tab. 'adam' = any game without the full
 // flex/ranked5 team (solo/duo, partial-stack flex, normals, ARAM) — tracks only MonkeyDAdam.
 function modeKey() { return mainTab === 'ranked5' ? 'ranked5' : isAdamish() ? 'adam' : 'flex' }
-function modeLabel() { return mainTab === 'ranked5' ? "Ranked 5's" : mainTab === 'soloq' ? 'Solo Queue' : mainTab === 'adam' ? 'MonkeyDAdam' : 'Flex' }
+function modeLabel() { return mainTab === 'ranked5' ? "Ranked 5's" : mainTab === 'soloq' ? 'Solo Queue' : mainTab === 'adam' ? 'Norms' : 'Flex' }
 // SOLO QUEUE tab: a VIEW over the adam bucket filtered to ranked Solo/Duo (q420) — same store,
 // no migration, so MonkeyDAdam stays the catch-all it was built to be and solo games show in both.
 const isAdamish = () => mainTab === 'adam' || mainTab === 'soloq'
 const SOLOQ_QUEUE = 420
+// NORMS tab (Adam 12/22: "change monkeydadam tab to norms … include arams arenas and every other
+// non ranked game"). Same 'adam' store, no migration: the Norms view simply leaves out ranked
+// queues. Ranked partial-stack games (Flex 440, Ranked 5's 710) stay saved, just not listed here.
+const RANKED_QUEUES = new Set([420, 440, 710])
+const inTabSlice = g => mainTab === 'soloq' ? g.q === SOLOQ_QUEUE : mainTab === 'adam' ? !RANKED_QUEUES.has(g.q) : true
 // DUO PARTNER detection. Ranked Solo/Duo HIDES ally summoner names in champ select — except
 // your own premade party — so the single non-Adam name a captured q420 game carries IS the duo
 // partner (confirmed across every recorded solo game). Store picks are keyed by that name
@@ -1827,7 +1834,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-21.mufix'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-22.norms'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2309,7 +2316,7 @@ async function pollLive() {
     if (s.me) syncActiveAccount(s.me)
     if (s.active && s.mode) {                            // a live champ select (any tracked bucket)
       if (!_liveInChamp) { _liveInChamp = true; resetScout() }   // a NEW champ select → drop last game's scout intel
-      applyLiveDraft(s); postVerdictIfReady(); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : s.mode === 'adam' ? 'MonkeyDAdam' : 'Flex') + ' · ' + (s.phase || 'champ select') + (_lobbyKnown.size ? ' · 👥 ' + [..._lobbyKnown].map(k => { const p = roster.find(pp => pp.name === k); return p ? (p.display || p.name) : k }).join(', ') : ''), 'armed'); scoutFromLive(s)
+      applyLiveDraft(s); postVerdictIfReady(); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : s.mode === 'adam' ? (s.queueId === 440 ? 'Flex (partial)' : 'Norms') : 'Flex') + ' · ' + (s.phase || 'champ select') + (_lobbyKnown.size ? ' · 👥 ' + [..._lobbyKnown].map(k => { const p = roster.find(pp => pp.name === k); return p ? (p.display || p.name) : k }).join(', ') : ''), 'armed'); scoutFromLive(s)
     } else if (s.active && !s.mode) {                     // champ select for a mode we don't track (normals/bots/etc.)
       _liveInChamp = false
       setLiveStatus('live ready · ' + (s.queueId ? 'queue ' + s.queueId : 'other mode') + ' — not tracked', 'on')
@@ -3265,7 +3272,7 @@ function modeGames() {
   const s = ingestGames()
   const m = s[modeKey()] || {}
   return Object.entries(m)
-    .filter(([, g]) => mainTab !== 'soloq' || g.q === SOLOQ_QUEUE)   // Solo Queue tab = the q420 slice of the adam bucket
+    .filter(([, g]) => inTabSlice(g))   // Solo Queue = the q420 slice of the adam bucket; Norms = its non-ranked slice
     .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, verdict: g.verdict, picks: g.picks || {}, bans: { our: g.bans || [], their: g.ebans || [] }, enemy: g.enemy || [] }))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
 }
@@ -3694,7 +3701,7 @@ function renderAdamPicksTab(el) {
   let games = 0
   const soloq = mainTab === 'soloq'
   for (const g of Object.values(m)) {
-    if (soloq && g.q !== SOLOQ_QUEUE) continue
+    if (!inTabSlice(g)) continue
     const acct = adamAcctOf(g), cid = (g.picks || {})[acct]
     // Solo Queue rows are per ACCOUNT (every game is Solo/Duo) plus a row for each duo
     // partner's champions — the same picks view, extended to who you play with.
@@ -3866,6 +3873,7 @@ function renderSoloqStats(el, m) {
   </div>`
   ensureCoworkStats(() => { if (poolView === 'stats') renderStatsTab(el) })
 }
+const RANKED_LABELS = new Set(['Solo/Duo', 'Flex', 'Flex (partial)', "Ranked 5's"])
 function renderAdamStats(el, m) {
   if (mainTab === 'soloq') { renderSoloqStats(el, m); return }
   // SPLIT PER ACCOUNT: one row per account × game mode. Store (live-recorded games) drives
@@ -3873,12 +3881,13 @@ function renderAdamStats(el, m) {
   const remoteAll = (_coworkStats && _coworkStats.adam) || {}
   const rec = {}
   for (const g of Object.values(m)) {
+    if (!inTabSlice(g)) continue
     const key = adamAcctOf(g) + '|' + queueLabel(g.q)
     const r = rec[key] = rec[key] || { games: 0, wins: 0 }
     r.games++; if (g.win) r.wins++
   }
   const keys = new Set(Object.keys(rec))
-  for (const acct of ADAM_KEYS) for (const l in (remoteAll[acct] || {})) { if (l.startsWith('_')) continue; keys.add(acct + '|' + l) }   // _boombust etc. are metadata, not modes
+  for (const acct of ADAM_KEYS) for (const l in (remoteAll[acct] || {})) { if (l.startsWith('_') || RANKED_LABELS.has(l)) continue; keys.add(acct + '|' + l) }   // _boombust etc. are metadata, not modes
   const acctOrder = k => { const i = ADAM_KEYS.indexOf(k); return i < 0 ? 9 : i }
   const sorted = [...keys].sort((a, b) => {
     const [aa, al] = a.split('|'), [ba, bl] = b.split('|')
@@ -3895,7 +3904,7 @@ function renderAdamStats(el, m) {
     return `<tr class="${g ? '' : 'st-empty'}"><td class="st-pl">${adamAcctDisp(acct)}</td><td>${l}</td><td>${g || '—'}</td><td class="${g ? wrCls(wr) : ''}">${g ? wr + '%' : '—'}</td>${STAT_COLS.map(([k]) => `<td>${c(s[k])}</td>`).join('')}</tr>`
   }).join('')
   el.innerHTML = `<div class="st-wrap">
-    <div class="st-title">📈 Stats · MonkeyDAdam <span class="ec-sub">per account · per game mode · fresh start 7/3</span></div>
+    <div class="st-title">📈 Stats · Norms <span class="ec-sub">per account · per non-ranked mode · fresh start 7/3</span></div>
     <table class="st-table"><thead><tr><th>Account</th><th>Game Mode</th><th>Games</th><th>Win&nbsp;Rate</th>${STAT_COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
     ${sorted.length ? '' : '<div class="empty-msg">No games recorded yet — play anything (solo/duo, ARAM, normals, partial-stack flex) on any of your accounts with the companion running and it counts from now.</div>'}
     <div class="st-note">Each row is one <b>account × game mode</b> — accounts are never mixed. Games/record count live as you play; detailed stats fill in on each Riot key refresh. Started fresh 2026-07-03 — no old games pulled.</div>
@@ -4897,8 +4906,10 @@ function ingestGamesFresh() {
 // Riot pull + live captures). Powers the renamed Flex / Ranked 5's pool view.
 function storePool(nameKey, role) {
   const s = ingestGames(), m = s[modeKey()] || {}, by = {}
+  const riftOnly = g => !(mainTab === 'adam' && (ARAMISH_QUEUES.has(g.q) || RANKED_QUEUES.has(g.q)))   // Norms pool = Rift norms only
   const wantRole = role && ALL_ROLES.includes(role) ? role : null
   for (const g of Object.values(m)) {
+    if (!riftOnly(g)) continue
     const cid = g.picks && g.picks[nameKey]; if (cid == null) continue
     // Only count games where the player was in the REQUESTED role (per-game roles from the
     // draft's slot order) — the card's role dropdown decides which slice shows. Games recorded
@@ -5150,7 +5161,7 @@ function openHistory() {
   document.getElementById('history-save-panel').classList.add('hidden')
   document.getElementById('history-view-panel').classList.remove('hidden')
   const mode = historyModalMode()
-  document.getElementById('hist-modal-title').textContent = 'DRAFT HISTORY' + (mode ? " · " + (mode === 'ranked5' ? "RANKED 5'S" : mode === 'adam' ? 'MONKEYDADAM' : 'FLEX') : '')
+  document.getElementById('hist-modal-title').textContent = 'DRAFT HISTORY' + (mode ? " · " + (mode === 'ranked5' ? "RANKED 5'S" : mode === 'adam' ? 'NORMS' : 'FLEX') : '')
   renderHistoryList()
 }
 
