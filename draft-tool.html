@@ -616,10 +616,10 @@ const PLAYER_PREFS = {
                      exclude: ['Zed', 'Zoe'], style: 'struggles in tough lanes — prefers safe/blind mids' },
   // Role-keyed: MonkeyDAdam mains ADC but flexes MID when LP Fisherman subs in.
   monkeydadam:     { adc: { signature: ['Miss Fortune', 'Jinx'], strong: ['Seraphine'],
-                            playable: ['Ziggs', 'Sivir', 'Xayah', 'Ezreal', 'Ashe', "Kai'Sa", 'Lucian', 'Yunara'] },
+                            playable: ['Ziggs', 'Sivir', 'Xayah', 'Ezreal', "Kai'Sa", 'Lucian', 'Yunara'] },
                      mid: { strong: ['Ryze', 'Ziggs'],
                             playable: ['Yone', 'Sylas', 'Tristana', 'Malphite', 'Ekko', 'Syndra', 'Annie', 'Swain', 'Fizz', 'Mel', 'Graves', 'Azir'] },
-                     top: { playable: ['Renekton', 'Graves', 'Malphite', 'Mordekaiser', 'Dr. Mundo', 'Sion', 'Ornn', 'Warwick', 'Gwen', 'Trundle', 'Vayne'] },
+                     top: { playable: ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion', 'Yorick', 'Gwen', 'Volibear', 'Graves', 'Warwick', 'Trundle', 'Vayne'] },   // 2026-12-22: Ornn/Nasus/Renekton/Morde dropped
                      exclude: ['Aphelios', 'Zed', 'Aurelion Sol', 'Aurora', 'Zeri', 'Nilah'],   // op.gg shows old games he doesn't actually play
                      style: 'flex ADC — comfortable on most; flexes mid (Ryze/Ziggs) when LP subs' },
   yoitssam:        { signature: ['Thresh'], strong: ['Braum', 'Rell', 'Leona'], playable: ['Rakan'], exclude: ["Vel'Koz"], style: 'engage / catch supports' },
@@ -1885,7 +1885,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-22.season'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-22.pools'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6012,10 +6012,11 @@ function soloBoardHtml() {
 // ── ADAM'S ADC POOL RULES (his own words, 2026-12-14) ───────────────────────────────────
 // Pool in his order: MF, Jinx, Yunara, Xayah, Ezreal, Ziggs, Ashe. Each rule adds a nudge and a
 // reason line; other ADCs can still surface as "off-pool" when they're clearly strong right then.
-const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs', 'Ashe']
+const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs']   // 2026-12-22: Ashe dropped
 // TOP (secondary role): Mundo, Ryze and Malphite are his easiest/best; the rest he plays by what fits the draft
 // and the enemy top, so the lane matchup carries extra weight here.
-const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Ornn', 'Nasus', 'Sion', 'Renekton', 'Mordekaiser', 'Yorick', 'Gwen', 'Volibear']
+const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion', 'Yorick', 'Gwen', 'Volibear']   // 2026-12-22: Ornn, Nasus, Renekton, Mordekaiser dropped
+const TOP_LEARNING = new Set(['Gwen', 'Volibear'])   // still learning: suggested when the draft fits, flagged
 const SOLO_POOLS = { adc: ADC_POOL, top: TOP_POOL }
 function inDeclaredPool(name) { return isAdamish() && (SOLO_POOLS[soloRole] || []).includes(name) }
 const TOP_TANKS = new Set(['Dr. Mundo', "K'Sante", 'Malphite', 'Ornn', 'Sion', 'Volibear'])
@@ -6026,6 +6027,7 @@ function topRules(name, x, laneWr) {
   if (!TOP_POOL.includes(name)) return { adj: -0.12, why }
   add(0.04)
   if (name === 'Dr. Mundo' || name === 'Ryze' || name === 'Malphite') add(0.05, 'One of your easiest tops.')
+  if (TOP_LEARNING.has(name)) add(-0.03, 'Still learning this one: good pick when the draft fits, but your comfort picks are safer.')
   // Blind (enemy top not locked): he doesn't want to blind a champ with hard counters, so
   // rank by how few hard counters it has this patch rather than by comfort alone.
   if (x.blind) { const bs = blindSafety(NAME_ID[name], 'top'); add((bs.score - 0.5) * 0.3, bs.score >= 0.65 ? 'Safe to blind: few hard counters this patch.' : bs.score < 0.4 ? 'Risky blind: has hard counters. Better saved for a counterpick.' : '') }
