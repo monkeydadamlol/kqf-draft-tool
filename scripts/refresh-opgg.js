@@ -208,13 +208,19 @@ async function main() {
   // ddragon 16.N = patch 26.N. firstSeen = when this pull first saw the patch (≈ patch day).
   let patchNotes = null;
   try {
-    const patch = '26.' + ver.split('.')[1];
+    const patch = (+ver.split('.')[0] + 10) + '.' + ver.split('.')[1];   // ddragon 16.N = 26.N, 17.N = 27.N (Jan 2027)
     let prev = null;
     try {
       const old = fs.readFileSync(OUT, 'utf8');
       prev = JSON.parse(old.slice(old.indexOf('{'), old.lastIndexOf('}') + 1)).patchNotes || null;
     } catch {}
-    const h = await getText(`https://www.leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-${patch.replace('.', '-')}-notes/`);
+    // Riot uses both URL styles (26.1: patch-26-1-notes, 26.24: league-of-legends-patch-26-24-notes)
+    const slug = patch.replace('.', '-');
+    let h = null;
+    for (const u of [`league-of-legends-patch-${slug}-notes`, `patch-${slug}-notes`]) {
+      try { h = await getText(`https://www.leagueoflegends.com/en-us/news/game-updates/${u}/`); } catch { h = null; }
+      if (h && /<h2/i.test(h)) break; h = null;
+    }
     if (h) {
       // Summoner's Rift changes only: stop at the ARAM / Arena section headings.
       const cut = h.search(/<h2[^>]*>\s*(ARAM|Arena)/);
@@ -261,7 +267,7 @@ async function main() {
   try {
     const LAST_FULL = path.join(__dirname, '..', 'data', 'opgg-last-full.json');
     const totalGames = Object.values(counterGames).reduce((a, o) => a + Object.values(o).reduce((x, y) => x + y, 0), 0);
-    const curPatch = patchNotes ? patchNotes.patch : '26.' + ver.split('.')[1];
+    const curPatch = patchNotes ? patchNotes.patch : (+ver.split('.')[0] + 10) + '.' + ver.split('.')[1];
     const FULL = 2000000;
     if (totalGames >= FULL) {
       fs.mkdirSync(path.dirname(LAST_FULL), { recursive: true });
@@ -274,7 +280,10 @@ async function main() {
       const changed = (patchNotes && patchNotes.changes) || {};
       const days = patchNotes && patchNotes.firstSeen ? Math.max(0, (Date.now() - Date.parse(patchNotes.firstSeen)) / 86400000) : 7;
       const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-      const wNew = name => changed[name] ? clamp(days / 4, 0.5, 1) : clamp(days / 7, 0.3, 1);
+      // Sample guard (season 2027 starts everyone in Iron IV, so Diamond+ stays thin for weeks):
+      // new-data weight never exceeds the share of a full sample actually collected.
+      const sampleW = clamp(totalGames / FULL, 0.15, 1);
+      const wNew = name => changed[name] ? Math.min(clamp(days / 4, 0.5, 1), Math.max(sampleW * 2, 0.4)) : Math.min(clamp(days / 7, 0.3, 1), Math.max(sampleW, 0.2));
       const r2 = x => Math.round(x * 100) / 100;
       // Matchups: old games count at 30% (10% if either champ was changed this patch).
       for (const c of Object.keys(old.counters || {})) {
@@ -304,7 +313,7 @@ async function main() {
         for (const o of Object.keys(os)) ns[o] = ns[o] == null ? os[o] : r2(ns[o] * w + os[o] * (1 - w));
         if (!synergyPos[c] && old.synergyPos && old.synergyPos[c]) synergyPos[c] = old.synergyPos[c];
       }
-      blend = { from: old.patch, days: r2(days), newWeight: r2(clamp(days / 7, 0.3, 1)), newWeightChanged: r2(clamp(days / 4, 0.5, 1)), rawMatchupGames: totalGames };
+      blend = { from: old.patch, days: r2(days), newWeight: r2(wNew('__none__')), newWeightChanged: r2(Math.min(clamp(days / 4, 0.5, 1), Math.max(sampleW * 2, 0.4))), sampleShare: r2(totalGames / FULL), rawMatchupGames: totalGames };
       console.log(`  young patch (${totalGames} matchup games): blended with ${old.patch} — new-data weight ${blend.newWeight} (changed champs ${blend.newWeightChanged}), day ${blend.days}`);
     }
   } catch (e) { console.log('blend step failed (using raw pull):', e.message); }

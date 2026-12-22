@@ -1885,7 +1885,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-22.trinity'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-22.season'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2679,11 +2679,13 @@ function renderScoutTab(el) {
         const r = by[m.championId] = by[m.championId] || { id: m.championId, games: 0, wins: 0, level: 0, points: 0 }
         r.level = m.level; r.points = m.points
       }
-      const rows = Object.values(by)
-        .filter(r => _scoutSort === 'mastery' ? r.points > 0 : r.games > 0)
-        .sort((a, b) => _scoutSort === 'mastery' ? (b.points - a.points) || (b.games - a.games) : (b.games - a.games) || (b.points - a.points))
-        .slice(0, 8)
       const seasonGames = p.pool.reduce((s, e) => s + (e.games || 0), 0)
+      // New season (Jan 2027): almost nobody has 15 ranked games yet, so fall back to mastery per card.
+      const sortM = _scoutSort === 'mastery' || seasonGames < 15
+      const rows = Object.values(by)
+        .filter(r => sortM ? r.points > 0 || r.games > 0 : r.games > 0)
+        .sort((a, b) => sortM ? (b.points - a.points) || (b.games - a.games) : (b.games - a.games) || (b.points - a.points))
+        .slice(0, 8)
       const locked = p.locked && CHAMPS[p.locked] ? ` <span class="sc-lock">🔒 locked ${esc(CHAMPS[p.locked].name)}</span>` : ''
       const body = rows.map(r => {
         const c = CHAMPS[r.id], wr = r.games ? Math.round(r.wins / r.games * 100) : null, lane = primaryRole(r.id)
@@ -2700,7 +2702,7 @@ function renderScoutTab(el) {
           <div class="sc-counters">${ctr || '<span class="st-pend">no reliable counter data</span>'}</div>
         </div>`
       }).join('')
-      return `<div class="sc-card">${title}<span class="ec-sub">${seasonGames} season games · ${Object.keys(by).length} champs</span>${locked}</div>
+      return `<div class="sc-card">${title}<span class="ec-sub">${seasonGames} season games · ${Object.keys(by).length} champs${sortM && _scoutSort !== 'mastery' ? ' · sorted by mastery (too few season games)' : ''}</span>${locked}</div>
         <div class="sc-cols"><span></span><span>Champion</span><span>This season</span><span>Mastery</span><span>Beaten by <span class="ec-sub">(green = our player in that lane plays it)</span></span></div>
         ${body || '<div class="empty-msg">No champions to show for this sort.</div>'}</div>`
     }).join('')
