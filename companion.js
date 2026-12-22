@@ -180,7 +180,16 @@ function parseSession(s) {
   // still counts as the team (the tool records the stranger under its 'random' fill slot).
   const alliesLive = (s.myTeam || []).map(c => foldName(c.gameName || c.summonerName || '')).filter(Boolean);
   const liveFull = (s.myTeam || []).length >= 5 && alliesLive.filter(n => ROSTER_NAMES.has(n)).length >= rosterNeed(queueId);
-  return { active: true, ourSide, myRole: me ? (POS2ROLE[me.assignedPosition] || null) : null, teams,
+  // WHO IS PICKING RIGHT NOW on our team (per Adam 12/21: in full 5-stacks the tool follows
+  // each pick through the draft). From the action in progress; role is the client's assigned
+  // position when exposed, else just the name (the tool maps it to the roster role).
+  let onClock = null;
+  for (const phase of (s.actions || [])) for (const act of phase) {
+    if (!act.isInProgress || act.completed || act.type !== 'pick') continue;
+    const c = (s.myTeam || []).find(x => x.cellId === act.actorCellId);
+    if (c) onClock = { role: POS2ROLE[c.assignedPosition] || null, name: c.gameName || c.summonerName || '', me: c.cellId === s.localPlayerCellId };
+  }
+  return { active: true, ourSide, onClock, myRole: me ? (POS2ROLE[me.assignedPosition] || null) : null, teams,
     queueId, mode: bucketMode(queueId, liveFull), fullRoster: liveFull,   // 'flex' | 'ranked5' | 'adam'
     phase: (s.timer && s.timer.phase) || '',
     // Diagnostics for verifying side/ban detection on a live draft (visible via /api/lcu).

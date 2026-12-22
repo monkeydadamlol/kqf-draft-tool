@@ -1820,7 +1820,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-21.known'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-21.lobby'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1989,6 +1989,29 @@ function syncLobbyRoster(s) {
 // User's manual pick placements during a live draft (champId → slot, per side). These WIN over
 // the auto-slotting on every live re-sync — set by movePickTo (⇄), cleared on resetDraft.
 let _manualSlots = { blue: {}, red: {} }
+// KNOWN ACCOUNTS IN THE LOBBY (per Adam 12/21): in his non-team games (solo/duo, normals,
+// partial flex…) any roster account on OUR team auto-populates: its card shows at the top and
+// its name goes on the board in its role slot. Team tabs keep their own full-roster logic.
+let _lobbyKnown = new Set()
+let _liveOnClock = null
+// Which of OUR roles is picking right now: the client's role, else the picker's roster role.
+function onClockRole() {
+  const oc = _liveOnClock; if (!oc) return null
+  if (oc.role && ALL_ROLES.includes(oc.role)) return oc.role
+  const f = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const rp = roster.find(p => p.active && (f(p.display || p.name) === f(oc.name) || f(p.name) === f(oc.name)))
+  return rp && ALL_ROLES.includes(rp.role) ? rp.role : null
+}
+function knownInLobby(s) {
+  const fold = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const out = new Map()   // rosterKey -> { role, name }
+  for (const e of ((s.teams && s.teams[s.ourSide || mySide]) || {}).picks || []) {
+    if (!e.name) continue
+    const rp = roster.find(p => !/^random\d*$/.test(p.name) && p.name !== 'monkeydadam' && !p.adamOnly && (fold(p.display || p.name) === fold(e.name) || fold(p.name) === fold(e.name)))
+    if (rp) out.set(rp.name, { role: ALL_ROLES.includes(e.role) ? e.role : null, name: rp.display || rp.name })
+  }
+  return out
+}
 function applyLiveDraft(s) {
   if (!s.active || !s.mode) return                      // only sync Flex / Ranked 5's
   // Recognize OUR side FIRST (blue vs red, from the client), THEN switch mode — so our roster
@@ -1999,12 +2022,23 @@ function applyLiveDraft(s) {
   const liveTab = (s.mode === 'adam' && s.queueId === SOLOQ_QUEUE) ? 'soloq' : s.mode
   if (liveTab !== mainTab) switchMainTab(liveTab)
   _liveQueueId = s.queueId || null                      // which queue we're drafting for (tailors adam-tab suggestions)
+  _liveOnClock = s.onClock || null                      // our teammate picking right now (team tabs follow them)
   _liveNoDraft = ARAMISH_QUEUES.has(_liveQueueId)       // ARAM/Arena/URF: no bans, team isn't 5
   const ourEntries = ((s.teams && s.teams[mySide]) || {}).picks || []
   _liveTeamSize = _liveNoDraft ? Math.max(1, Math.min(5, ourEntries.length)) : 0
   if (isAdamish() && s.myRole && ALL_ROLES.includes(s.myRole)) soloRole = s.myRole   // Adam's live role drives his suggestions
   syncLobbyRoster(s)                                    // full flex/ranked5 lobby → auto-swap who's active + their roles
   applyRosterToTeam()                                   // place our roster names/roles on OUR (now correct) side
+  const _kl = isAdamish() ? knownInLobby(s) : new Map()
+  _lobbyKnown = new Set(_kl.keys())
+  if (_kl.size && !_liveNoDraft) {
+    // role from the client when it's exposed; otherwise the first open name slot
+    for (const [, v] of _kl) {
+      let i = v.role ? ALL_ROLES.indexOf(v.role) : -1
+      if (i < 0 || DS[mySide].names[i]) i = DS[mySide].names.findIndex(n => !n)
+      if (i >= 0) DS[mySide].names[i] = v.name
+    }
+  }
   for (const side of ['blue', 'red']) {
     DS[side].picks = [null, null, null, null, null]
     DS[side].bans = [null, null, null, null, null]
@@ -2047,7 +2081,10 @@ function applyLiveDraft(s) {
     let seq = 0
     for (const p of rest) {
       let slot
+      const _f = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      const _rp = (!p.role && p.name && !isAdamish()) ? roster.find(r => r.active && (_f(r.display || r.name) === _f(p.name) || _f(r.name) === _f(p.name))) : null
       if (p.role && ALL_ROLES.includes(p.role)) slot = ALL_ROLES.indexOf(p.role)
+      else if (_rp && ALL_ROLES.includes(_rp.role) && !DS[side].picks[ALL_ROLES.indexOf(_rp.role)]) slot = ALL_ROLES.indexOf(_rp.role)   // the PICKER's role, not pick order
       else { while (seq < 5 && DS[side].picks[seq]) seq++; slot = seq++ }
       if (slot >= 0 && slot < 5 && !DS[side].picks[slot]) DS[side].picks[slot] = p.championId
       else { const i = DS[side].picks.findIndex(x => !x); if (i >= 0) DS[side].picks[i] = p.championId }   // slot taken by a manual pin → next open
@@ -2060,7 +2097,7 @@ function applyLiveDraft(s) {
   DS.step = Math.min(filled, getActiveDraftOrder().length)
   // SPEED: the client is polled every 1.5 s. Only redraw when the board / lobby actually changed —
   // redrawing an unchanged board re-ran the whole suggestion engine and froze the page.
-  const liveSig = JSON.stringify([mainTab, mySide, DS.step, DS.blue, DS.red, soloRole, _liveQueueId, roster])
+  const liveSig = JSON.stringify([mainTab, mySide, DS.step, DS.blue, DS.red, soloRole, _liveQueueId, roster, [..._lobbyKnown], _liveOnClock])
   if (liveSig === _liveRenderSig) return
   render(); filterGrid()
   _liveRenderSig = liveSig        // set AFTER render: render() clears it, so any other redraw (reset, tab switch) forces the next poll to redraw
@@ -2240,6 +2277,7 @@ function readyForNextDraft() {
   pull()
   setTimeout(maybePromptLossTag, 12000)   // by then the completed game has been mirrored in
   if (typeof resetDraft === 'function') resetDraft()   // clears picks/bans + scouted enemies
+  _lobbyKnown = new Set(); _liveOnClock = null
   setLiveStatus('✓ game saved · ready for next draft', 'on')
 }
 // Which of Adam's accounts is logged into the client — mirrored onto the MonkeyDAdam tab so
@@ -2263,7 +2301,7 @@ async function pollLive() {
     if (s.me) syncActiveAccount(s.me)
     if (s.active && s.mode) {                            // a live champ select (any tracked bucket)
       if (!_liveInChamp) { _liveInChamp = true; resetScout() }   // a NEW champ select → drop last game's scout intel
-      applyLiveDraft(s); postVerdictIfReady(); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : s.mode === 'adam' ? 'MonkeyDAdam' : 'Flex') + ' · ' + (s.phase || 'champ select'), 'armed'); scoutFromLive(s)
+      applyLiveDraft(s); postVerdictIfReady(); setLiveStatus('● LIVE — ' + (s.mode === 'ranked5' ? "Ranked 5's" : s.mode === 'adam' ? 'MonkeyDAdam' : 'Flex') + ' · ' + (s.phase || 'champ select') + (_lobbyKnown.size ? ' · 👥 ' + [..._lobbyKnown].map(k => { const p = roster.find(pp => pp.name === k); return p ? (p.display || p.name) : k }).join(', ') : ''), 'armed'); scoutFromLive(s)
     } else if (s.active && !s.mode) {                     // champ select for a mode we don't track (normals/bots/etc.)
       _liveInChamp = false
       setLiveStatus('live ready · ' + (s.queueId ? 'queue ' + s.queueId : 'other mode') + ' — not tracked', 'on')
@@ -3092,7 +3130,7 @@ function renderRoster() {
   // after. Keep each card's ORIGINAL roster index for the click handlers.
   // MonkeyDAdam tab: no roster — just Adam's account card.
   const roleOrder = { top: 0, jungle: 1, mid: 2, adc: 3, support: 4 }
-  const ordered = roster.map((p, i) => [p, i]).filter(([p]) => isAdamish() ? (p.name === 'monkeydadam' || p.adamOnly) : !p.adamOnly).sort((a, b) => {
+  const ordered = roster.map((p, i) => [p, i]).filter(([p]) => isAdamish() ? (p.name === 'monkeydadam' || p.adamOnly || _lobbyKnown.has(p.name)) : !p.adamOnly).sort((a, b) => {
     const aw = a[0].active ? 0 : 1, bw = b[0].active ? 0 : 1
     return aw - bw || (roleOrder[a[0].role] ?? 9) - (roleOrder[b[0].role] ?? 9)
   })
@@ -5229,7 +5267,7 @@ function targetRoles() {
 // is dropped at the next task, so nothing can go stale (data refreshes, scout intel, etc.).
 var _sugMemo = null
 function getSuggestions() {
-  const key = JSON.stringify([mainTab, mySide, soloSide, DS.step, DS.blue, DS.red, typeof soloRole !== 'undefined' ? soloRole : '', typeof _liveQueueId !== 'undefined' ? _liveQueueId : ''])
+  const key = JSON.stringify([mainTab, mySide, soloSide, DS.step, DS.blue, DS.red, typeof soloRole !== 'undefined' ? soloRole : '', typeof _liveQueueId !== 'undefined' ? _liveQueueId : '', typeof _liveOnClock !== 'undefined' ? _liveOnClock : null])
   if (_sugMemo && _sugMemo.key === key) return _sugMemo.val
   const val = computeSuggestions()
   _sugMemo = { key, val }
@@ -5264,7 +5302,10 @@ function computeSuggestions() {
   const pAlly  = isOurs ? ourPicks : theirPicks     // picking side's own picks
   const pEnemy = isOurs ? theirPicks : ourPicks     // the side they're up against
   const roles  = openRolesFor(forSide)
-  const useRoles = roles.length ? roles : ALL_ROLES
+  // LIVE FULL 5-STACK (per Adam 12/21): follow each pick through the draft — when one of ours is
+  // picking, the suggestions are for THEIR role; between our picks, every open role as before.
+  const _ocr = onClockRole()
+  const useRoles = (_ocr && roles.includes(_ocr)) ? [_ocr] : (roles.length ? roles : ALL_ROLES)
   const picks = [], bans = []
   // The picking side's locked picks by role — drives role-pair synergy (bot duo,
   // jungle↔support, jungle↔mid).
@@ -5770,7 +5811,12 @@ function computeSuggestions() {
   const counterPlan = (isOurs && enemyArch && ARCH_COUNTERS[enemyArch])
     ? { enemy: enemyArch, target: ARCH_COUNTERS[enemyArch], tip: (BEATEN_BY[enemyArch] || {}).tip, locked: enemyProfile.n }
     : null
-  return { picks: picks.slice(0, 10), bans: bans.slice(0, 8), roles: useRoles, isOurs, forSide, enemyBanTurn, counterPlan }
+  // ADAM'S OWN PICK (per Adam 12/21): only from the champ pool he gave — in his role's slot,
+  // anything outside SOLO_POOLS[role] is dropped. Friends' slots are untouched.
+  const _adamRole = (roster.find(p => p.name === 'monkeydadam' && p.active) || {}).role
+  const _adamPool = _adamRole && SOLO_POOLS[_adamRole]
+  const _pk = _adamPool ? picks.filter(p => p.role !== _adamRole || _adamPool.includes((CHAMPS[p.id] || {}).name)) : picks
+  return { picks: _pk.slice(0, 10), bans: bans.slice(0, 8), roles: useRoles, isOurs, forSide, enemyBanTurn, counterPlan }
 }
 
 // Label each pick by how it stands relative to the best suggestion in the list.
@@ -6098,7 +6144,8 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   if (isAdamish()) {
     const real = list.filter(p => { const e = pool.find(x => x.championId === p.id); return e && e.games >= 5 })
     if (real.length < 2) for (const a of autofillPicks(used, laner, new Set(list.map(p => p.id)))) list.push(a)
-    if (SOLO_POOLS[soloRole]) for (const a of offPoolAdcs(used, laner, adcX, new Set(list.map(p => p.id)), soloRole)) list.push(a)
+    // per Adam 12/21: his picks come ONLY from the pool he gave (no off-pool suggestions)
+    if (SOLO_POOLS[soloRole]) list = list.filter(p => SOLO_POOLS[soloRole].includes((CHAMPS[p.id] || {}).name))
   }
   if (!list.length) list = picks
   list.sort((a, b) => b.score - a.score)
