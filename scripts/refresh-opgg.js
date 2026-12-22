@@ -308,6 +308,25 @@ async function main() {
       console.log(`  young patch (${totalGames} matchup games): blended with ${old.patch} — new-data weight ${blend.newWeight} (changed champs ${blend.newWeightChanged}), day ${blend.days}`);
     }
   } catch (e) { console.log('blend step failed (using raw pull):', e.message); }
+  // DIRECTION GUARD (2026-12-22). counters[c][o] must be the OPPONENT's win rate vs c. Check: a
+  // champ's own average matchup win rate (100 - stored, games-weighted) must track its overall
+  // win rate across all champs. Correct data gives ~+0.96, flipped data ~-0.96. If op.gg ever
+  // changes its page format, refuse to write rather than silently invert every matchup again.
+  {
+    const xs = [], ys = [];
+    for (const c in counters) {
+      const st = stats[c]; if (!st) continue;
+      const r = Object.values(st).sort((a, b) => (b.pr || 0) - (a.pr || 0))[0]; if (!r || r.wr == null) continue;
+      const g = counterGames[c] || {}; let sum = 0, n = 0;
+      for (const o in counters[c]) { const w = g[o] || 1; sum += (100 - counters[c][o]) * w; n += w; }
+      if (n) { xs.push(r.wr); ys.push(sum / n); }
+    }
+    const N = xs.length, mx = xs.reduce((a, b) => a + b, 0) / N, my = ys.reduce((a, b) => a + b, 0) / N;
+    let sxy = 0, sx = 0, sy = 0; for (let i = 0; i < N; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sx += (xs[i] - mx) ** 2; sy += (ys[i] - my) ** 2; }
+    const corr = sxy / Math.sqrt(sx * sy);
+    console.log(`  matchup direction check: corr ${corr.toFixed(2)} over ${N} champs (expect ~+0.9)`);
+    if (N >= 30 && !(corr > 0.5)) { console.error('FATAL matchup data looks FLIPPED or broken (corr ' + corr.toFixed(2) + ') — kept the old champ-data.js'); process.exit(2); }
+  }
   const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counterSemantics: 'opp-wr', counters, counterGames, synergy, synergyPos, patchNotes, blend, stats, itero, pools, modes };
   fs.writeFileSync(OUT, 'window.OPGG_DATA = ' + JSON.stringify(payload) + ';\n');
   console.log(`Done. counters:${okC} synergy:${okS} stats:${Object.keys(stats).length} champs. Failed slugs: ${fail.join(', ') || 'none'}`);

@@ -815,6 +815,28 @@ const DUO_PRIOR_GAMES = 1000
   for (const c in D.counters) for (const o in D.counters[c]) D.counters[c][o] = +(100 - D.counters[c][o]).toFixed(2)
   D.counterSemantics = 'opp-wr'
 })()
+// Runtime guard (2026-12-22): even with the marker set, verify direction from the data itself —
+// a champ's own average matchup win rate must track its overall win rate (~+0.96 when correct).
+// Strongly negative = flipped: flip back and warn, so suggestions never run on inverted matchups.
+;(function verifyCounterDirection() {
+  const D = window.OPGG_DATA; if (!D || !D.counters || !D.stats) return
+  const xs = [], ys = []
+  for (const c in D.counters) {
+    const st = D.stats[c]; if (!st) continue
+    const r = Object.values(st).sort((a, b) => (b.pr || 0) - (a.pr || 0))[0]; if (!r || r.wr == null) continue
+    const g = (D.counterGames || {})[c] || {}; let s = 0, n = 0
+    for (const o in D.counters[c]) { const w = g[o] || 1; s += (100 - D.counters[c][o]) * w; n += w }
+    if (n) { xs.push(r.wr); ys.push(s / n) }
+  }
+  const N = xs.length; if (N < 30) return
+  const mx = xs.reduce((a, b) => a + b, 0) / N, my = ys.reduce((a, b) => a + b, 0) / N
+  let sxy = 0, sx = 0, sy = 0; for (let i = 0; i < N; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sx += (xs[i] - mx) ** 2; sy += (ys[i] - my) ** 2 }
+  const corr = sxy / Math.sqrt(sx * sy); window._counterDirCorr = +corr.toFixed(2)
+  if (corr < -0.5) {
+    for (const c in D.counters) for (const o in D.counters[c]) D.counters[c][o] = +(100 - D.counters[c][o]).toFixed(2)
+    console.warn('Matchup data arrived flipped (corr ' + corr.toFixed(2) + ') — flipped it back.')
+  }
+})()
 function oppWinRate(aName, bName) {
   const D = window.OPGG_DATA, d = D && D.counters
   if (!d) return null
@@ -1863,7 +1885,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-22.lanecal'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-22.dirguard'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
