@@ -1593,7 +1593,38 @@ const SOLOQ_QUEUE = 420
 // partner (confirmed across every recorded solo game). Store picks are keyed by that name
 // lowercased and index-aligned with the champs, so their champion comes free. Works
 // retroactively on games already recorded; nothing extra to capture, nothing to migrate.
-function duoKeyOf(g) { return Object.keys(g.picks || {}).find(k => !ADAM_KEYS.includes(k)) || null }
+function duoKeyOf(g) { const ks = Object.keys(g.picks || {}).filter(k => !ADAM_KEYS.includes(k)); return ks.find(k => isKnownAcct(k)) || (mainTab === 'soloq' && ks.length > 1 ? null : ks[0]) || null }
+// KNOWN ACCOUNTS (per Adam 12/21): the roster + his alts. In any lobby (solo/duo, normals, ARAM,
+// partial flex) the games are already saved with every ally's name; this tags who was known.
+function isKnownAcct(k) { return ADAM_KEYS.includes(k) || roster.some(p => p.name === k && !/^random\d*$/.test(p.name)) }
+function knownStackHtml(games) {
+  if (!isAdamish() || !games.length) return ''
+  const wrCls = w => w >= 50 ? 'good' : 'bad'
+  const rec = () => ({ g: 0, w: 0 })
+  const bump = (r, win) => { r.g++; if (win) r.w++ }
+  const byFriend = {}, bySize = {}, byGroup = {}
+  for (const g of games) {
+    const friends = Object.keys(g.picks || {}).filter(k => !ADAM_KEYS.includes(k) && isKnownAcct(k))
+    const n = friends.length
+    bump(bySize[n] = bySize[n] || rec(), g.win)
+    for (const f of friends) bump(byFriend[f] = byFriend[f] || rec(), g.win)
+    if (n >= 2) { const key = friends.slice().sort().join(' + '); bump(byGroup[key] = byGroup[key] || rec(), g.win) }
+  }
+  const line = (lbl, r) => { const wr = Math.round(r.w / r.g * 100); return `<div class="track-card"><div class="track-name" title="${esc(lbl)}">${esc(lbl)}</div><div class="track-rec"><b>${r.w}-${r.g - r.w}</b> <span class="${wrCls(wr)}">${wr}%</span></div><div class="track-sub">${r.g} game${r.g !== 1 ? 's' : ''}</div></div>` }
+  const sizeLbl = n => n === 0 ? 'No known accounts' : `You + ${n} known`
+  const sizes = Object.keys(bySize).map(Number).sort((a, b) => a - b).map(n => line(sizeLbl(n), bySize[n])).join('')
+  const friends = Object.entries(byFriend).sort((a, b) => b[1].g - a[1].g).map(([k, r]) => line('with ' + duoDisplay(k), r)).join('')
+  const groups = Object.entries(byGroup).sort((a, b) => b[1].g - a[1].g).slice(0, 6).map(([k, r]) => line(k.split(' + ').map(duoDisplay).join(' + '), r)).join('')
+  // climb trend: last 10 vs the 10 before (this tab's slice — Solo Queue = q420 only)
+  const l10 = games.slice(0, 10), p10 = games.slice(10, 20)
+  const wrOf = a => a.length ? Math.round(a.filter(g => g.win).length / a.length * 100) : null
+  const t1 = wrOf(l10), t0 = wrOf(p10)
+  const trend = t1 == null ? '' : `<div class="track-cp">📈 Last ${l10.length}: <b>${l10.filter(g => g.win).length}-${l10.filter(g => !g.win).length}</b> (${t1}%)${t0 != null ? ` · the ${p10.length} before: ${t0}% ${t1 > t0 ? '▲ climbing' : t1 < t0 ? '▼ sliding' : '— flat'}` : ''}</div>`
+  return `<div class="rg-list-lbl">👥 Known accounts in your lobbies</div>${trend}
+    <div class="track-cards">${sizes}</div>
+    ${friends ? `<div class="rg-list-lbl">Record with each known account</div><div class="track-cards">${friends}</div>` : ''}
+    ${groups ? `<div class="rg-list-lbl">Record by group (2+ known accounts)</div><div class="track-cards">${groups}</div>` : ''}`
+}
 let _duoNames = null   // lowercased key -> the name as the client actually spelled it
 function duoDisplay(key) {
   if (!key) return ''
@@ -1789,7 +1820,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-14.toppool5'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-21.known'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -3465,6 +3496,7 @@ function renderTracker(el) {
     ${amHtml}
     ${phHtml}
     <div class="track-cards">${cards}</div>
+    ${knownStackHtml(games)}
     ${games.length ? `<div class="rg-list-lbl">Match history · ${mainTab === 'ranked5' ? 'all ' + games.length + ' games' : 'last ' + Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
     ${all.games ? '' : `<div class="empty-msg">No full-roster ${modeLbl} games yet. Play a full 5-stack with the companion running — it auto-captures live.</div>`}
   </div>`
