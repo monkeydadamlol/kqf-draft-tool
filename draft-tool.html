@@ -1885,7 +1885,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-22.dirguard'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-22.trinity'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6184,7 +6184,7 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
       if (etp === 'high' && answersHighThreat(c.id, soloRole)) bracketAdj += 0.05                 // B2: match the threat profile
       else if (etp === 'low' && answersLowThreat(c.id)) bracketAdj += 0.05
       // Holy-trinity ADC defaults + mastery gating (concepts spec §4).
-      if (soloRole === 'adc' && ccS && ccS.trinity && mainTab !== 'soloq') bracketAdj += 0.06   // Solo Queue tab uses Adam's own pool rules instead
+      if (soloRole === 'adc' && ccS && ccS.trinity && !isAdamish()) bracketAdj += 0.06   // Solo Queue tab uses Adam's own pool rules instead
       if (ccS && ccS.executionCost === 'high' && (e ? e.games || 0 : 0) < 8 && !inDeclaredPool(c.name)) bracketAdj -= 0.12
       if (soloRole === 'adc') { const ar = adcRules(c.name, adcX); bracketAdj += ar.adj; adcWhy = ar.why }
       else if (soloRole === 'top' && adcX) { const tr = topRules(c.name, adcX, laneWr); bracketAdj += tr.adj; adcWhy = tr.why }
@@ -6210,7 +6210,7 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
       // B2: the reason says which threat profile this answers.
       if (etp === 'high' && answersHighThreat(c.id, soloRole)) reason = (reason ? reason + ' ' : '') + 'Their comp is HIGH threat — this stays safe and self-sufficient into the dive.'
       else if (etp === 'low' && answersLowThreat(c.id)) reason = (reason ? reason + ' ' : '') + 'Their comp is LOW threat — stat-stick it and out-scale.'
-      if (soloRole === 'adc' && ccS && ccS.trinity && mainTab !== 'soloq') reason = '👑 Holy-trinity ADC — the default pick family. ' + (reason || '')
+      if (soloRole === 'adc' && ccS && ccS.trinity && !isAdamish()) reason = '👑 Holy-trinity ADC — the default pick family. ' + (reason || '')
       if (ccS && ccS.winsBy) reason = (reason ? reason + ' ' : '') + '📖 ' + ccS.winsBy
     }
     picks.push({ id: c.id, score: sc100, reason, sub, inRole, safety })
