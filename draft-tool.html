@@ -1611,6 +1611,35 @@ function duoKeyOf(g) { const ks = Object.keys(g.picks || {}).filter(k => !ADAM_K
 // KNOWN ACCOUNTS (per Adam 12/21): the roster + his alts. In any lobby (solo/duo, normals, ARAM,
 // partial flex) the games are already saved with every ally's name; this tags who was known.
 function isKnownAcct(k) { return ADAM_KEYS.includes(k) || roster.some(p => p.name === k && !/^random\d*$/.test(p.name)) }
+// PARTIAL-STACK FLEX (Adam 12/22: "under flex prolly in a different category"). Ranked Flex games
+// without the full five live in the adam store (q440); shown here as their own section, never
+// mixed into the full-roster Flex record, cards or stats above.
+function partialFlexHtml() {
+  const gs = Object.values(ingestGames().adam || {}).filter(g => g.q === 440).sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
+  if (!gs.length) return ''
+  const wrCls = w => w >= 50 ? 'good' : 'bad'
+  const card = (lbl, r) => { const wr = Math.round(r.w / r.g * 100); return `<div class="track-card"><div class="track-name" title="${esc(lbl)}">${esc(lbl)}</div><div class="track-rec"><b>${r.w}-${r.g - r.w}</b> <span class="${wrCls(wr)}">${wr}%</span> · ${r.g} game${r.g !== 1 ? 's' : ''}</div></div>` }
+  const all = { g: 0, w: 0 }, byFriend = {}, byChamp = {}
+  for (const g of gs) {
+    all.g++; if (g.win) all.w++
+    for (const k of Object.keys(g.picks || {})) {
+      if (ADAM_KEYS.includes(k)) { const c = CHAMPS[g.picks[k]]?.name; if (c) { const r = byChamp[c] = byChamp[c] || { g: 0, w: 0 }; r.g++; if (g.win) r.w++ } }
+      else if (isKnownAcct(k)) { const r = byFriend[k] = byFriend[k] || { g: 0, w: 0 }; r.g++; if (g.win) r.w++ }
+    }
+  }
+  const l10 = gs.slice(0, 10)
+  const friends = Object.entries(byFriend).sort((a, b) => b[1].g - a[1].g).map(([k, r]) => card('with ' + duoDisplay(k), r)).join('')
+  const champs = Object.entries(byChamp).sort((a, b) => b[1].g - a[1].g).slice(0, 6).map(([c, r]) => card('you on ' + c, r)).join('')
+  const rows = l10.map(g => {
+    const who = Object.keys(g.picks || {}).filter(k => isKnownAcct(k)).map(k => `${esc(ADAM_KEYS.includes(k) ? adamAcctDisp(k) : duoDisplay(k))}: ${esc(CHAMPS[g.picks[k]]?.name || '?')}`).join(' · ')
+    return `<div class="track-cp"><b class="${g.win ? 'good' : 'bad'}">${g.win ? 'W' : 'L'}</b> ${esc((g.date || '').slice(0, 10))} · ${who}</div>`
+  }).join('')
+  return `<div class="rg-list-lbl" style="margin-top:14px">🧩 Partial-stack Flex (not the full five) · kept separate from the team record above</div>
+    <div class="track-cards">${card('All partial Flex', all)}${card('Last ' + l10.length, { g: l10.length, w: l10.filter(g => g.win).length })}</div>
+    ${friends ? `<div class="rg-list-lbl">Record with each known account</div><div class="track-cards">${friends}</div>` : ''}
+    ${champs ? `<div class="rg-list-lbl">Your champions</div><div class="track-cards">${champs}</div>` : ''}
+    <div class="rg-list-lbl">Recent partial Flex games</div>${rows}`
+}
 function knownStackHtml(games) {
   if (!isAdamish() || !games.length) return ''
   const wrCls = w => w >= 50 ? 'good' : 'bad'
@@ -1834,7 +1863,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-22.norms'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-22.lanecal'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -3550,6 +3579,7 @@ function renderTracker(el) {
     ${phHtml}
     <div class="track-cards">${cards}</div>
     ${knownStackHtml(games)}
+    ${mainTab === 'flex' ? partialFlexHtml() : ''}
     ${games.length ? `<div class="rg-list-lbl">Match history · ${mainTab === 'ranked5' ? 'all ' + games.length + ' games' : 'last ' + Math.min(10, games.length)}</div><div class="rg-list">${gamesHtml}</div>` : ''}
     ${all.games ? '' : `<div class="empty-msg">No full-roster ${modeLbl} games yet. Play a full 5-stack with the companion running — it auto-captures live.</div>`}
   </div>`
@@ -5494,7 +5524,10 @@ function computeSuggestions() {
       //   COUNTERS = lane matchup + other enemies, grows as they reveal
       const wComp   = 0.15 + 0.06 * (aC / 5)        // team comp fit
       const wSyn    = 0.10 + 0.04 * (aC / 5)        // synergy / duos
-      const wLane   = laneOpp ? 0.20 * laneW : 0    // direct lane counter — matters, but below mastery/scrim record now
+      // 2026-12-22 re-calibration after the matchup-direction fix: on 109 recorded team games, winning
+      // lane matchups was the strongest signal (63% vs 44%), ahead of comfort (59% vs 43%). It read ~0
+      // before only because the data was flipped. Raised 0.20 → 0.28 so it sits level with comfort.
+      const wLane   = laneOpp ? 0.28 * laneW : 0    // direct lane counter
       const wOthers = 0.05 * (otherEnemies.length / 4)   // off-lane counters: minor (comp counters handled separately)
       // itero TIMING fit — reward picks matching the team's early/scaling identity.
       const myCurve = laneOutlook(c.id, role).curve
