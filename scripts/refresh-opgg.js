@@ -6,6 +6,7 @@
 //
 // Data shapes:
 //   counters[champName][oppName] = opp's win rate (%) vs champName  (opp counters it if >50)
+//   (op.gg reports champName's own rate; parseCounters flips it — see the 2026-12-21 fix)
 //   synergy[champName][partnerName] = duo win rate (%)
 //   stats[champName] = { wr, games, roles: { role: [wr, pickRate] } }   (per-role from tier pages)
 
@@ -80,7 +81,11 @@ function parseCounters(html) {
   // opp name -> opp wr vs this champ (%), plus the matchup's game count. The count was captured
   // by the regex all along and thrown away, which left no way to tell a real counter from a
   // 12-game fluke at 65%.
-  while ((m = COUNTER_RE.exec(u))) { wr[m[4]] = +m[3]; games[m[4]] = +m[1]; }
+  // FIX 2026-12-21: op.gg's win_rate here is THIS champ's win rate vs the opponent (win/play on
+  // MF's page vs Jhin = 1278/2609 = 48.98% = MF's wins; op.gg shows "MF 48.98% · Jhin 51.02%").
+  // Everything downstream expects the OPPONENT's win rate, so store 100 - win_rate. Before this
+  // fix every lane matchup in the tool was flipped (checked against op.gg and u.gg).
+  while ((m = COUNTER_RE.exec(u))) { wr[m[4]] = +(100 - +m[3]).toFixed(2); games[m[4]] = +m[1]; }
   return { wr, games };
 }
 // Returns { wr: {partner: %}, pos: {POSITION: {partner: [wr %, games]}} }. op.gg lists the
@@ -260,10 +265,12 @@ async function main() {
     const FULL = 2000000;
     if (totalGames >= FULL) {
       fs.mkdirSync(path.dirname(LAST_FULL), { recursive: true });
-      fs.writeFileSync(LAST_FULL, JSON.stringify({ patch: curPatch, source: 'op.gg ' + TIER + ' pulled ' + new Date().toISOString().slice(0, 10), counters, counterGames, synergy, synergyPos, stats }));
+      fs.writeFileSync(LAST_FULL, JSON.stringify({ patch: curPatch, counterSemantics: 'opp-wr', source: 'op.gg ' + TIER + ' pulled ' + new Date().toISOString().slice(0, 10), counters, counterGames, synergy, synergyPos, stats }));
       console.log(`  full sample (${totalGames} matchup games) → saved as blend baseline for the next patch`);
     } else if (fs.existsSync(LAST_FULL)) {
       const old = JSON.parse(fs.readFileSync(LAST_FULL, 'utf8'));
+      // baselines saved before the 2026-12-21 parser fix hold the champ's OWN win rate: flip them
+      if (old.counterSemantics !== 'opp-wr') for (const c in (old.counters || {})) for (const o in old.counters[c]) old.counters[c][o] = +(100 - old.counters[c][o]).toFixed(2);
       const changed = (patchNotes && patchNotes.changes) || {};
       const days = patchNotes && patchNotes.firstSeen ? Math.max(0, (Date.now() - Date.parse(patchNotes.firstSeen)) / 86400000) : 7;
       const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -301,7 +308,7 @@ async function main() {
       console.log(`  young patch (${totalGames} matchup games): blended with ${old.patch} — new-data weight ${blend.newWeight} (changed champs ${blend.newWeightChanged}), day ${blend.days}`);
     }
   } catch (e) { console.log('blend step failed (using raw pull):', e.message); }
-  const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counters, counterGames, synergy, synergyPos, patchNotes, blend, stats, itero, pools, modes };
+  const payload = { v: ver, tier: TIER, generated: new Date().toISOString(), counterSemantics: 'opp-wr', counters, counterGames, synergy, synergyPos, patchNotes, blend, stats, itero, pools, modes };
   fs.writeFileSync(OUT, 'window.OPGG_DATA = ' + JSON.stringify(payload) + ';\n');
   console.log(`Done. counters:${okC} synergy:${okS} stats:${Object.keys(stats).length} champs. Failed slugs: ${fail.join(', ') || 'none'}`);
   console.log(`Wrote ${OUT} (${(fs.statSync(OUT).size / 1024).toFixed(0)} KB)`);

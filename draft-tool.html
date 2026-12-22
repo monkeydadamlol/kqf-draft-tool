@@ -806,6 +806,13 @@ const DUO_PRIOR_GAMES = 1000
 // A's win rate (%) vs B from the daily op.gg pull (champ-data.js), or null.
 // counters[champ][opp] = opp's win rate vs champ, so A-vs-B = counters[B][A].
 // Sample-size aware: see shrinkWr.
+// Data files from before the 2026-12-21 parser fix hold each champ's OWN win rate: flip once.
+;(function fixCounterSemantics() {
+  const D = window.OPGG_DATA
+  if (!D || !D.counters || D.counterSemantics === 'opp-wr') return
+  for (const c in D.counters) for (const o in D.counters[c]) D.counters[c][o] = +(100 - D.counters[c][o]).toFixed(2)
+  D.counterSemantics = 'opp-wr'
+})()
 function oppWinRate(aName, bName) {
   const D = window.OPGG_DATA, d = D && D.counters
   if (!d) return null
@@ -1820,7 +1827,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-21.autofill'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-21.mufix'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
