@@ -1820,7 +1820,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-21.lobby'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-21.autofill'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -1994,6 +1994,7 @@ let _manualSlots = { blue: {}, red: {} }
 // its name goes on the board in its role slot. Team tabs keep their own full-roster logic.
 let _lobbyKnown = new Set()
 let _liveOnClock = null
+let _autofillRole = null
 // Which of OUR roles is picking right now: the client's role, else the picker's roster role.
 function onClockRole() {
   const oc = _liveOnClock; if (!oc) return null
@@ -5287,8 +5288,12 @@ function computeSuggestions() {
   // Any draft mode (solo/duo, partial flex, normals) → Adam-focused pool suggestions for his role.
   if (isAdamish()) {
     if (ARAMISH_QUEUES.has(_liveQueueId)) return getAramSuggestions(used)
-    return getSoloSuggestions(ourPicks, theirPicks, used)
-  }
+    // AUTOFILLED (per Adam 12/21): ADC/top stay inside his pools; any OTHER role drafts from
+    // every champion on strength + meta + our comp/synergy + the enemy — the full team engine,
+    // aimed at his role only, with roster comfort switched off.
+    if (SOLO_POOLS[soloRole]) return getSoloSuggestions(ourPicks, theirPicks, used)
+    _autofillRole = soloRole
+  } else _autofillRole = null
 
   // PICK suggestions are for whoever is on the clock (default: us). Bans always
   // protect OUR draft, so they stay in our perspective regardless.
@@ -5304,8 +5309,8 @@ function computeSuggestions() {
   const roles  = openRolesFor(forSide)
   // LIVE FULL 5-STACK (per Adam 12/21): follow each pick through the draft — when one of ours is
   // picking, the suggestions are for THEIR role; between our picks, every open role as before.
-  const _ocr = onClockRole()
-  const useRoles = (_ocr && roles.includes(_ocr)) ? [_ocr] : (roles.length ? roles : ALL_ROLES)
+  const _ocr = _autofillRole || onClockRole()
+  const useRoles = (_ocr && (roles.includes(_ocr) || _autofillRole)) ? [_ocr] : (roles.length ? roles : ALL_ROLES)
   const picks = [], bans = []
   // The picking side's locked picks by role — drives role-pair synergy (bot duo,
   // jungle↔support, jungle↔mid).
@@ -5335,6 +5340,7 @@ function computeSuggestions() {
   // real roster comfort + duo synergy drive picks (vs generic solo-queue meta).
   const rTrust = rosterTrust()
   if (isOurs && rTrust) { W.fam = 0.20 + 0.12 * rTrust; W.synBase = 0.10 + 0.04 * rTrust }
+  if (_autofillRole) { W.fam = 0; W.meta = 0.22; W.synBase = 0.12 }   // autofilled: strength/meta + synergy + enemy, no roster comfort
 
   // Draftability context: can the OPPONENT still answer a lane we pick now? If they
   // have picks left and the role open, our pick is EXPOSED to a counter — so favor
