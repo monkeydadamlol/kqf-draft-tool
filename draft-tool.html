@@ -1897,7 +1897,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.sitrec'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.yourlane2'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5120,6 +5120,8 @@ function ourLanes(side, enemySide, override) {
       if (st == null) st = laneStateOf(id, r, enemySide)
       if (r !== 'support') push = pushPower(id)
     }
+    // bot = the full 2v2 read (ADC + support matchups, duo strength, lane gold), same as Your lane
+    if (lane === 'bot' && !override) { try { const b = botLaneRead(side, enemySide); if (b) st = /WIN lane/.test(b) ? 'win' : /HARD lane/.test(b) ? 'lose' : 'even' } catch {} }
     out[lane] = { state: st, push }
   }
   return out
@@ -7727,6 +7729,62 @@ function renderComp() {
 // SIMPLER RIGHT PANEL (Adam 2026-12-23: "valuable but a lot to read"). Every analysis block is still
 // computed; this folds them into three short blocks: GAME PLAN, WATCH OUT (max 4 lines), EDGES (max 3).
 // Each line = the block's label + the first clause of its first line. Full text on hover.
+// YOUR LANE (Adam 2026-12-23: "since I'm the one looking at the app, tell me how I win my lane").
+// Adam's own role this game: Solo Queue/Norms = soloRole; team tabs = his roster role. Lines:
+// matchup call, the lane goal, power timing, push/prio, what to watch, his record vs the laner.
+function myLaneRole() {
+  if (isAdamish()) return soloRole
+  const me = roster.find(p => p.active && (p.name === 'monkeydadam' || ACCOUNT_ALIAS?.[p.name] === 'monkeydadam'))
+  return me ? me.role : 'adc'
+}
+function yourLaneHtml() {
+  const es = mySide === 'blue' ? 'red' : 'blue', role = myLaneRole()
+  if (!role || role === 'jungle') return ''
+  const me = champInRole(mySide, role); if (!me) return ''
+  const opp = laneOpponent(role, es), nm = id => CHAMPS[id]?.name || '?'
+  const L = []
+  let state = null
+  if (role === 'adc' || role === 'support') {
+    const b = botLaneRead(mySide, es)
+    if (b) state = /WIN lane/.test(b) ? 'win' : /HARD lane/.test(b) ? 'lose' : 'even'
+  }
+  if (!state && opp) state = laneStateOf(me, role, es)
+  const wr = opp ? oppWinRate(nm(me), nm(opp)) : null
+  const tag = state === 'win' ? '<b style="color:var(--green)">you win lane</b>' : state === 'lose' ? '<b style="color:#E87A65">hard lane</b>' : state === 'even' ? '<b style="color:var(--gold)">even lane</b>' : ''
+  if (opp) L.push(`<b>${esc(nm(me))}</b> vs <b>${esc(nm(opp))}</b>${tag ? ': ' + tag : ''}${wr != null && !(role === 'adc' || role === 'support') ? ` <span style="opacity:.6">(${wr.toFixed(1)}%)</span>` : ''}`)
+  else L.push(`<b>${esc(nm(me))}</b>: their laner isn't locked yet`)
+  const bot = role === 'adc' || role === 'support'
+  const goal = state === 'win'
+    ? (bot ? 'Shove, trade when their cooldowns are down, take plates, call your jungler to dive.' : 'Shove them under tower, take plates, then move first to river and drag.')
+    : state === 'lose'
+      ? (bot ? 'Don’t fight the 2v2. Let the wave come to you, farm safe, ward for their jungler and get yours to cover bot.' : 'Give up push, farm under tower, ward their jungle side. Don’t trade; lose as little as possible.')
+      : state === 'even'
+        ? 'Decided by level 2, level 6 and which jungler is close. Play near your jungler and fight on their cooldowns.'
+        : ''
+  if (goal) L.push(`🎯 ${goal}`)
+  if (opp) {
+    const a = laneOutlook(me, role), b = laneOutlook(opp, primaryRole(opp) || role)
+    // late = itero late-game win-rate factor (scaling); gold14 = lane-phase strength
+    const late = (a.late || 1) - (b.late || 1), gd = (a.gold14 || 0) - (b.gold14 || 0)
+    if (late >= 0.03) L.push('⏱ You out-scale them: survive lane, you win later.')
+    else if (late <= -0.03) L.push('⏱ They out-scale you: end lane ahead or move to help other lanes.')
+    else if (gd >= 300) L.push('⏱ Your champ is stronger in lane: press early, before they get items.')
+    else if (gd <= -300) L.push('⏱ Their champ is stronger in lane: survive to your first item.')
+    if (role !== 'support') {
+      const mp = pushPower(me), op = pushPower(opp)
+      if (mp >= 0.8 && op <= 0.5) L.push('⇧ You have push: shove first, then roam or take drag/herald priority.')
+      else if (op >= 0.8 && mp <= 0.5) L.push('⇩ They have push: catch waves near your tower, don’t fight for priority.')
+    }
+  }
+  if (role === 'adc') {
+    const eS = champInRole(es, 'support')
+    if (eS && ENGAGE.has(+eS)) L.push(`⚠ Their ${esc(nm(eS))} engages: stay behind your minions and respect level 2.`)
+    else if (eS && POKE.has(+eS)) L.push(`⚠ Their ${esc(nm(eS))} pokes: don’t stand in lane at half HP, back early.`)
+  }
+  if (opp) { const r = sitRecords(me, 'monkeydadam', [], [opp]).vs[0]; if (r) L.push(`📊 You’re ${esc(r[0])}`) }
+  const cc = conceptOf(me); if (cc && cc.winsBy && L.length < 4) L.push(`📖 ${esc(shortLine(cc.winsBy))}`)
+  return `<div class="wc-block b"><div class="wc-lbl">Your lane${role ? ' · ' + role.toUpperCase() : ''}</div>${L.map(x => `<div class="wc-item">${x}</div>`).join('')}</div>`
+}
 function simplifyCompPanel(html) {
   const tpl = document.createElement('div'); tpl.innerHTML = html
   const blocks = [...tpl.querySelectorAll(':scope > .wc-block')]
@@ -7768,6 +7826,7 @@ function simplifyCompPanel(html) {
       out += `<div class="wc-block ${nLose >= 2 ? 'r' : 'b'}"><div class="wc-lbl">Lanes ${nLose >= 2 ? '<span style="color:#E87A65">· ' + nLose + ' losing</span>' : ''}</div><div class="wc-item" title="✓ wins lane · ✗ loses · = even · ? laner not locked. ⇧ pushes (lane priority) · ⇩ weak push">Top ${ic(L.top.state)}${pu(L.top.push)} &nbsp;·&nbsp; Mid ${ic(L.mid.state)}${pu(L.mid.push)} &nbsp;·&nbsp; Bot ${ic(L.bot.state)}${pu(L.bot.push)}</div></div>`
     }
   } catch {}
+  try { out += yourLaneHtml() } catch (e) { console.warn('your lane', e) }
   if (plan.length) out += `<div class="wc-block b"><div class="wc-lbl">Game plan</div>${plan.slice(0, 6).map(x => `<div class="wc-item">${esc(x)}</div>`).join('')}</div>`
   if (warn.length) out += `<div class="wc-block r"><div class="wc-lbl" style="color:#E87A65">⚠ Watch out</div>${warn.slice(0, 4).map(li).join('')}</div>`
   if (edge.length) out += `<div class="wc-block b"><div class="wc-lbl" style="color:var(--green)">✓ Your edges</div>${edge.slice(0, 3).map(li).join('')}</div>`
