@@ -1896,7 +1896,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.offrole'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.pickorder'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5644,6 +5644,16 @@ function computeSuggestions() {
         const comfortPick = tier === 'signature' || tier === 'strong' || comfortF >= 0.5
         if (!comfortPick && blindRisk > 0.03) pickOrderAdj = -0.05
       }
+      // EARLY PICK ROLE ORDER (Adam 2026-12-23): support is rarely the right FIRST pick: it is
+      // reactive to the bot 2v2 and to which ADC we lock. Jungle and ADC are the usual early
+      // locks, and any role's genuine power pick should be taken before the enemy grabs it.
+      let earlyNote = ''
+      if (isOurs && ourPicks.length <= 1 && roles.length >= 3) {
+        const power = m.score >= 0.75
+        if (role === 'support' && !allyByRole['adc']) { if (m.score < 0.88) { pickOrderAdj -= 0.07; earlyNote = 'Support is usually better picked after your ADC.' } }
+        else if (role === 'jungle' || role === 'adc') { pickOrderAdj += power ? 0.06 : 0.03; earlyNote = power ? 'Strong this patch: lock it early before they take it.' : '' }
+        else if (power) { pickOrderAdj += 0.03; earlyNote = 'Strong this patch: worth taking early.' }
+      }
       // PATCH REALITY CHECK: mastery still leads (that's the philosophy), but a champion the
       // current patch has gutted should not be the top recommendation just because it's
       // familiar — on 16.18 Ezreal (45.9%, tier 4) was outranking Jinx (52.0%, tier 0) for the
@@ -5685,6 +5695,7 @@ function computeSuggestions() {
         let reason = generatePickReason(c, player, entry, pAlly, pEnemy, isOurs, laneOpp, role, allyByRole)
         if (dmgNeed) reason = `Your comp has no ${dmgNeed} damage — this adds it (so the enemy can't just stack one resist). ` + (reason || '')
         if (botNote) reason = `${botNote.charAt(0).toUpperCase() + botNote.slice(1)}. ` + (reason || '')
+        if (earlyNote) reason = (reason ? reason + ' ' : '') + earlyNote
         if (flexVal >= 0.03) reason = (reason ? reason + ' ' : '') + `Flexes ${[...champRoles(c.id)].length || 2} roles — hides your intent${mySide === 'red' ? ' (extra value on red)' : ''}.`
         // A5 (spec): say WHICH enemy threat profile this pick answers.
         const tpE = threatProfileOf(enemyProfile)
