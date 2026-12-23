@@ -1898,7 +1898,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.gank'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.night'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6124,16 +6124,18 @@ function offPoolAdcs(used, laner, x, have, role = 'adc') {
 }
 // Pre-draft board: your best champs for the role you're on, with this patch's read on each.
 function soloBoardHtml() {
-  const best = soloBest(soloRole, 6)
+  // Adam 2026-12-23: his declared pool for the role, no totals or win rates; just blind/counter status.
+  const decl = (SOLO_POOLS[soloRole] || []).map(n => NAME_ID[n]).filter(Boolean)
+  const best = decl.length ? decl.map(id => ({ championId: id })) : soloBest(soloRole, 6)
   if (!best.length) return `<div class="wc-block b"><div class="wc-lbl">Your best in ${soloRole.toUpperCase()}</div><div class="wc-item">No champs with 3+ games in this role. Suggestions will use autofill-safe picks.</div></div>`
   const rows = best.map(e => {
     const c = CHAMPS[e.championId], d = (champStats(c.id) || {})[soloRole] || {}, bs = blindSafety(c.id, soloRole), pc = patchChange(c.id)
     const tag = bs.hardCounters >= 3 ? '<span style="color:#E87A65">counterpick only</span>' : bs.score >= 0.55 ? '<span style="color:var(--green)">blind-safe</span>' : 'fine blind'
     const pk = pc && pc.kind
     const chip = pk ? ` <span style="color:${pk === 'nerf' ? '#E87A65' : pk === 'buff' ? 'var(--green)' : 'var(--gray-l)'}">${pk === 'nerf' ? 'nerfed' : pk === 'buff' ? 'buffed' : 'changed'} ${pc.patch}</span>` : ''
-    return `<div class="wc-item"><b>${esc(c.name)}</b> · you ${e.winRate}% over ${e.games}g · patch ${d.wr != null ? d.wr.toFixed(1) + '%' : '—'} · ${tag}${chip}</div>`
+    return `<div class="wc-item"><b>${esc(c.name)}</b> · ${tag}${chip}</div>`
   }).join('')
-  return `<div class="wc-block b"><div class="wc-lbl">🏹 Your best in ${soloRole.toUpperCase()} · patch ${PATCH}</div>${rows}<div class="wc-item" style="color:var(--gray-l)">Blind-safe champs are your first-pick options; "counterpick only" champs wait until you see your laner.</div></div>`
+  return `<div class="wc-block b"><div class="wc-lbl">🏹 Your ${soloRole.toUpperCase()} pool · blind or wait?</div>${rows}</div>`
 }
 // ── ADAM'S ADC POOL RULES (his own words, 2026-12-14) ───────────────────────────────────
 // Pool in his order: MF, Jinx, Yunara, Xayah, Ezreal, Ziggs, Ashe. Each rule adds a nudge and a
@@ -6702,7 +6704,7 @@ function boostBansByRecord(val) {
     for (const b of val.bans) { const r = recs[b.id]; if (r) b.score += Math.min(25, (r[1] - r[0]) * 5) }
     for (const [k, r] of Object.entries(recs)) {
       const id = +k; if (have.has(id) || used.has(id) || !CHAMPS[id] || r[0] + r[1] < 3 || r[1] - r[0] < 2) continue
-      val.bans.push({ id, score: 50 + Math.min(25, (r[1] - r[0]) * 5), sub: 'your record vs it', reason: `Ban: your record vs it · ${r[2]} ${r[0]}-${r[1]} against ${CHAMPS[id].name}.` })
+      val.bans.push({ id, score: 30 + Math.min(30, (r[1] - r[0]) * 6), sub: 'your record vs it', reason: `Ban: your record vs it · ${r[2]} ${r[0]}-${r[1]} against ${CHAMPS[id].name}.` })
     }
     val.bans.sort((a, b) => b.score - a.score)
   } catch (e) { console.warn('ban boost', e) }
@@ -7909,7 +7911,7 @@ function simplifyCompPanel(html) {
       continue
     }
     if (/^enemy shaping up/.test(low)) continue
-    if (/^your best in/.test(low)) { keep.push(b.outerHTML); continue }
+    if (/^your (best in|\w+ pool)/.test(low)) { keep.push(b.outerHTML); continue }
     if (/roster note|reliability|win cons|tempo comp|^enemy comp$/.test(low)) continue
     const color = ((b.querySelector('.wc-lbl') || {}).getAttribute && b.querySelector('.wc-lbl').getAttribute('style')) || ''
     const good = /green/.test(color) || /we exodia|good game|item-value/.test(low)
