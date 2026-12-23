@@ -654,10 +654,21 @@ function prefTier(playerName, champId, role) {
   const set = roleKeyed ? (role ? pr[role] : null) : pr
   if (!set) return null
   const name = CHAMPS[champId] && CHAMPS[champId].name; if (!name) return null
+  // Flat prefs are written for the player's MAIN role. When they're playing another role
+  // (Trey jungle -> mid), a vouch only counts if the champ really plays that role, so
+  // jungle-only Elise is never pushed as Trey's mid pick (Adam 2026-12-23).
+  if (!roleKeyed && role && !offRoleOk(playerName, champId, role)) return null
   if ((set.signature || []).includes(name)) return 'signature'
   if ((set.strong || []).includes(name)) return 'strong'
   if ((set.playable || []).includes(name)) return 'playable'
   return null
+}
+function offRoleOk(playerName, champId, role) {
+  const base = ACCOUNT_ALIAS[playerName] || playerName
+  const kp = KQF_ROSTER.find(k => k.name === base)
+  if (!kp || !kp.defaultRole || kp.defaultRole === role) return true
+  const st = champStats(champId)
+  return st ? !!(st[role] && st[role].roleRate >= 0.05) : champRoles(champId).has(role)
 }
 // The pref tier for whoever currently plays `role` (so a vouched pick is honored in
 // that role even when champRoles/op.gg wouldn't list it there).
@@ -1885,7 +1896,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.smallpool'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.offrole'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
