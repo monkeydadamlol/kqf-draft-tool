@@ -1896,7 +1896,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.pickorder'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.videos'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -4506,15 +4506,17 @@ function compNeed(champ, allyPicks) {
   const myThreat = damageThreat(champ.id), myTank = tankiness(champ.id)
 
   let need = 0.5
-  if (allyFront === 0 && (myTank >= 0.6 || champ.tags.includes('Tank'))) need = Math.max(need, 0.92) // frontline
+  // 2026-12-23 (Tsukia, 52k Emerald+ teams on 16.23): no tank costs ~0.5 pt, one-sided damage ~2 pts.
+  // Frontline was the strongest need here (0.92); now below damage balance.
+  if (allyFront === 0 && (myTank >= 0.6 || champ.tags.includes('Tank'))) need = Math.max(need, 0.74) // frontline
   if (allyThreats === 0 && myThreat >= 0.55) need = Math.max(need, 0.90)                              // primary carry
   else if (allyThreats <= 1 && myThreat >= 0.6 && allyPicks.length >= 3) need = Math.max(need, 0.80)  // 2nd threat
   // Dec 2026 check (94 complete team games): comps with 3 or fewer real damage threats won 39%
   // vs 57% with 4+ (held in older and newer games). So in team modes, once every remaining pick
   // must be a carry to reach 4 threats, favour damage.
   else if ((mainTab === 'ranked5' || mainTab === 'flex') && allyPicks.length >= 3 && allyThreats + (5 - allyPicks.length) <= 4 && myThreat >= 0.55) need = Math.max(need, 0.80)
-  if (hasAD && !hasAP && myDmg === 'AP') need = Math.max(need, 0.86)                                  // balance → AP
-  if (hasAP && !hasAD && myDmg === 'AD') need = Math.max(need, 0.86)                                  // balance → AD
+  if (hasAD && !hasAP && myDmg === 'AP') need = Math.max(need, 0.90)                                  // balance → AP
+  if (hasAP && !hasAD && myDmg === 'AD') need = Math.max(need, 0.90)                                  // balance → AD
   if (allyPicks.length >= 2 && !hasEngage && ENGAGE.has(champ.id)) need = Math.max(need, 0.82)        // engage
   if (hasHyper && !hasPeel && PEEL.has(champ.id)) need = Math.max(need, 0.84)                         // peel
   return need
@@ -5604,6 +5606,15 @@ function computeSuggestions() {
           if (myD === 'AD') { dmgBalance = 0.18 * strength; dmgNeed = 'AD' }
           else if (myD === 'AP') dmgBalance = -0.18 * strength
         }
+        // 52k-team data: 2-3 magic champs is the sweet spot (50.2-50.8%), a 4th drops to 49.4%.
+        if (apN >= 3 && myD === 'AP') dmgBalance -= 0.06
+      }
+      // TWO MARKSMEN (same data): 2 marksmen win 48.1% vs 49.9%, and a 2nd marksman in MID or
+      // SUPPORT wins only 44%. Top/jungle marksmen are fine. No marksman at all is NOT a penalty
+      // (53%, an early-game plan).
+      let marksAdj = 0, marksNote = ''
+      if (isOurs && c.tags[0] === 'Marksman' && role !== 'adc' && pAlly.some(id => CHAMPS[id] && CHAMPS[id].tags[0] === 'Marksman')) {
+        if (role === 'mid' || role === 'support') { marksAdj = -0.14; marksNote = 'Second marksman in ' + (role === 'mid' ? 'mid' : 'support') + ': these teams win only ~44%.' }
       }
       // Lulu only pairs with an attack-speed-scaling hypercarry ADC — boost her with one on
       // the team, suppress her otherwise (don't suggest Lulu without an AS-carry).
@@ -5673,7 +5684,7 @@ function computeSuggestions() {
         && !((entry && (entry.games || 0) >= 3) || rolePrefTier(c.id, role) || comfortF > 0)) ? 0.35 : 1
       const score = famScore * W.fam + (m.score * fit) * W.meta + proPk * W.pro
                   + (lane || 0) * wLane + comp * wComp + others * wOthers + syn * wSyn
-                  + laneStrEff * 0.06 + timingFit + timing + flexVal + conceptAlign + clashB + (histBonus + rgPair) * 1.25 + archBoost * comfortGuard * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) * (enemyNarrow ? 1.3 : 1) + styleBoost + modeBias + itemBoost + dmgBalance * comfortGuard + luluAdj + botAdj + pickOrderAdj + comfortF * 0.03 - metaPen - cByPen - offRolePen - kitPen
+                  + laneStrEff * 0.06 + timingFit + timing + flexVal + conceptAlign + clashB + (histBonus + rgPair) * 1.25 + archBoost * comfortGuard * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) * (enemyNarrow ? 1.3 : 1) + styleBoost + modeBias + itemBoost + dmgBalance * comfortGuard + luluAdj + marksAdj + botAdj + pickOrderAdj + comfortF * 0.03 - metaPen - cByPen - offRolePen - kitPen
       const sc100 = Math.max(0, Math.round(score * 100))
       // GATED player: in the gated mode (e.g. Shane in Ranked 5's), only suggest champs
       // in their vouched pool for their role — don't propose off-pool picks for them.
@@ -5696,6 +5707,7 @@ function computeSuggestions() {
         if (dmgNeed) reason = `Your comp has no ${dmgNeed} damage — this adds it (so the enemy can't just stack one resist). ` + (reason || '')
         if (botNote) reason = `${botNote.charAt(0).toUpperCase() + botNote.slice(1)}. ` + (reason || '')
         if (earlyNote) reason = (reason ? reason + ' ' : '') + earlyNote
+        if (marksNote) reason = (reason ? reason + ' ' : '') + marksNote
         if (flexVal >= 0.03) reason = (reason ? reason + ' ' : '') + `Flexes ${[...champRoles(c.id)].length || 2} roles — hides your intent${mySide === 'red' ? ' (extra value on red)' : ''}.`
         // A5 (spec): say WHICH enemy threat profile this pick answers.
         const tpE = threatProfileOf(enemyProfile)
@@ -6063,6 +6075,12 @@ function topRules(name, x, laneWr) {
   if ((name === 'Mordekaiser' || name === 'Ryze') && x.enemyTanks >= 3) add(0.06, 'Their team is tanky: you deal with tanks well.')
   return { adj, why }
 }
+const SUPPORT_CLASS = {
+  enchanter: ['Lulu', 'Janna', 'Nami', 'Milio', 'Sona', 'Soraka', 'Yuumi', 'Karma', 'Renata Glasc', 'Taric'],
+  engage: ['Nautilus', 'Leona', 'Rell', 'Alistar', 'Rakan', 'Thresh', 'Blitzcrank', 'Pyke', 'Braum', 'Maokai', 'Poppy', 'Bard'],
+  mage: ['Lux', 'Xerath', 'Brand', 'Zyra', "Vel'Koz", 'Seraphine', 'Morgana', 'Swain', 'Hwei', 'Neeko', 'Zilean', 'Senna', 'Mel'],
+}
+function supportClass(name) { if (!name) return null; for (const k in SUPPORT_CLASS) if (SUPPORT_CLASS[k].includes(name)) return k; return null }
 const HOOK_SUPPORTS = new Set(['Pyke', 'Blitzcrank', 'Thresh', 'Nautilus'])
 const ROAM_OR_WEAK_EARLY_SUPPORTS = new Set(['Bard', 'Pyke', 'Rakan', 'Yuumi', 'Sona', 'Soraka', 'Taric', 'Zilean'])
 function adcContext(allyPicks, enemyPicks) {
@@ -6121,6 +6139,13 @@ function adcRules(name, x) {
       break
   }
   if (x.allySup === 'Nautilus' || x.allySup === 'Leona') if (ADC_POOL.includes(name)) add(0.02)
+  // PICK BY SUPPORT CLASS (2026-12-23, Tonirel/BBC ADC drafting): hover-check the support, then
+  // enchanter -> scaling carry, engage -> all-in follow-up, mage/poke -> range + poke.
+  const sc = supportClass(x.allySup)
+  if (sc === 'enchanter' && (name === 'Jinx' || name === 'Yunara')) add(0.08, 'Your support is an enchanter: a scaling carry gets the most out of the shields and peel.')
+  if (sc === 'engage' && (name === 'Miss Fortune' || name === 'Xayah')) add(0.08, 'Your support engages: you follow up instantly' + (name === 'Miss Fortune' ? ' with ult on their CC.' : '.'))
+  if (sc === 'mage' && (name === 'Ezreal' || name === 'Ziggs')) add(0.08, 'Your support is a mage: double poke wins the lane from range.')
+  if (sc === 'mage' && name === 'Miss Fortune') add(0.03)
   return { adj, why }
 }
 // ADC bans in solo (his rule): ban overpowered champs and ones that easily kill an ADC, or Lulu.
