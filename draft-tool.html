@@ -1898,7 +1898,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.lanefit'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.blind'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6704,10 +6704,41 @@ function banRecordChip(id) {
   try { const r = banRecords()[id]; if (!r) return ''
     return `<div class="sug-chips"><span class="sc-b">✗ ${r[2]} ${r[0]}-${r[1]} vs it</span></div>` } catch { return '' }
 }
+// BLIND SAFETY (Adam 2026-12-23, e.g. "Malphite into Sylas is an auto loss"): when their laner
+// isn't locked yet, list the real counters still open (not banned/picked): lane-common champs
+// (>=10% of their games in this lane, >=0.8% pick rate) that beat this pick >=53% (op.gg, sample-shrunk).
+// None at >=52% → "Safe blind".
+let _blindMemo = {}
+function blindChip(s) {
+  try {
+    const role = s.role || (isAdamish() ? soloRole : null)
+    if (!role || role === 'jungle') return null
+    const es = mySide === 'blue' ? 'red' : 'blue'
+    if (laneOpponent(role === 'support' ? 'support' : role, es)) return null
+    const used = new Set(getUsedIds()), key = s.id + '|' + role + '|' + [...used].sort().join(',')
+    if (_blindMemo[key] !== undefined) return _blindMemo[key]
+    const me = CHAMPS[s.id]?.name, hits = []
+    let worst = 0
+    for (const c of CHAMP_LIST) {
+      if (used.has(c.id) || c.id === s.id) continue
+      const st = champStats(c.id), r = st && st[role]
+      if (!r || (r.roleRate || 0) < 0.1 || (r.pr || 0) < 0.8) continue
+      const wr = oppWinRate(c.name, me); if (wr == null) continue
+      worst = Math.max(worst, wr)
+      if (wr >= 54) hits.push([c.name, wr])
+    }
+    hits.sort((a, b) => b[1] - a[1])
+    const out = hits.length ? ['Countered by ' + hits.slice(0, 2).map(h => h[0]).join(', '), 'b', 10] : null
+    if (Object.keys(_blindMemo).length > 400) _blindMemo = {}
+    return (_blindMemo[key] = out)
+  } catch { return null }
+}
 function chipsHtml(r, sub, s) {
   // the card sub-line already shows "X% over N of your games": don't repeat it as a chip
   const sit = sitChipsFor(s)
-  const cs = sit.filter(c => c[1] === 'b').concat(reasonChips(r).filter(c => !(sub && /of your games/.test(sub) && /\d+g · \d+%$/.test(c[0])))).concat(sit.filter(c => c[1] !== 'b')).slice(0, 6)
+  const bl = s ? blindChip(s) : null; if (bl) sit.unshift(bl)
+  const blindOk = c => !(bl && /^(Safe|Best) blind/.test(c[0]))   // don't say 'safe' next to a named open counter
+  const cs = sit.filter(c => c[1] === 'b').concat(reasonChips(r).filter(blindOk).filter(c => !(sub && /of your games/.test(sub) && /\d+g · \d+%$/.test(c[0])))).concat(sit.filter(c => c[1] !== 'b')).slice(0, 6)
   if (!cs.length) return ''
   return `<div class="sug-chips">${cs.map(c => `<span class="sc-${c[1]}">${c[1] === 'b' ? '✗ ' : c[1] === 'g' ? '✓ ' : ''}${esc(c[0])}</span>`).join('')}</div>`
 }
