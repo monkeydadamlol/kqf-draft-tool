@@ -101,7 +101,7 @@ body{background:var(--dark);color:var(--gold-l);font-family:'Segoe UI',system-ui
 .sug-img{width:36px;height:36px;border-radius:3px;border:1px solid var(--gold-d);overflow:hidden;flex-shrink:0;background:var(--dark3)}
 .sug-img img{width:100%;height:100%;object-fit:cover}
 .sug-info{flex:1;min-width:0}
-.sug-name{font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--gold-l)}
+.sug-name{font-weight:600;font-size:12px;color:var(--gold-l);line-height:1.5}
 .sug-sub{font-size:10px;color:var(--blue)}
 .sug-sub.r{color:var(--red)}
 .sug-score{font-weight:700;font-size:14px}
@@ -111,10 +111,11 @@ body{background:var(--dark);color:var(--gold-l);font-family:'Segoe UI',system-ui
 .bar-bg{flex:1;height:2px;background:#ffffff12;border-radius:1px;overflow:hidden}
 .bar-fill{height:100%;border-radius:1px}
 .bar-val{font-size:9px;color:var(--gray);width:24px;text-align:right}
+.sug-chips{display:flex;flex-wrap:wrap;gap:4px;padding:4px 2px 1px}.sug-chips span{font-size:11px;padding:1px 6px;border-radius:3px;background:#ffffff0a;color:#B8C8E0;white-space:nowrap}.sug-chips .sc-g{color:#7EE2A8;background:#3ecf8e14}.sug-chips .sc-b{color:#F0907E;background:#e87a6518}
 .sug-reason{font-size:11px;color:#B8C8E0;padding:4px 6px 2px 6px;line-height:1.45;background:#ffffff06;border-radius:3px;margin-top:3px}
 .sug-role-hdr{font-size:10px;color:var(--gray-l);letter-spacing:.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid var(--gold-d)}
 .sug-role-hdr b{color:var(--gold)}
-.verdict-tag{font-size:8px;font-weight:700;letter-spacing:.5px;border:1px solid;border-radius:7px;padding:0 5px;margin-left:5px;vertical-align:middle}
+.verdict-tag{font-size:8px;font-weight:700;letter-spacing:.5px;border:1px solid;border-radius:7px;padding:0 5px;margin-left:5px;vertical-align:middle;white-space:nowrap;display:inline-block}
 .chip-row{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px;padding-left:21px}
 .chip{font-size:9px;font-weight:600;padding:1px 6px;border-radius:9px;border:1px solid;white-space:nowrap}
 .chip.pos{color:#7FE3A0;border-color:#2ECC7140;background:#2ECC7112}
@@ -1896,7 +1897,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.videos'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.sidebars'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6465,6 +6466,78 @@ function renderTeam(side) {
 // Cap suggestion reasons at TWO sentences (coach ask): the most decisive line comes first as
 // built, and if a later sentence carries a real-game record (scrim W-L), keep THAT as the
 // second — real games beat theory. Champ names already live in the lines themselves.
+// SHORT CARD CHIPS (Adam 2026-12-23: "a lot of words for no reason"). The full reason stays as the
+// card's hover tooltip; the card shows only the few facts that decide the pick, each one short.
+const _CHIP_RULES = [
+  [/^(.+?) has a (\d+)-(\d+) \((\d+)%\) record on it in our roster games/, m => [m[1].split(' ')[0] + ' ' + m[2] + '-' + m[3] + ' on it', +m[4] >= 55 ? 'g' : +m[4] < 45 ? 'b' : 'i', 9]],
+  [/^(.+?) has (\d+) games at (\d+)% WR on it/, m => [m[1].split(' ')[0] + ' ' + m[2] + 'g · ' + m[3] + '%', +m[3] >= 55 ? 'g' : +m[3] < 45 ? 'b' : 'i', 8]],
+  [/Strong on patch [\d.]+ \(([\d.]+)%/, m => ['Patch ' + m[1] + '%', 'g', 6]],
+  [/Weak on patch [\d.]+ \(([\d.]+)%/, m => ['Weak patch ' + m[1] + '%', 'b', 7]],
+  [/Beats (.+?) in the \w+ matchup/, m => ['Beats ' + m[1], 'g', 10]],
+  [/Loses the \w+ matchup to (.+?) —/, m => ['Loses to ' + m[1], 'b', 10]],
+  [/Loses lane \((-?\d+g) @(\d+)\)( but scales)?/, m => ['Lane ' + m[1] + ' @' + m[2] + (m[3] ? ', scales' : ''), m[3] ? 'i' : 'b', 5]],
+  [/[Ww]ins lane \(\+(\d+g) @(\d+)\)/, m => ['Lane +' + m[1] + ' @' + m[2], 'g', 5]],
+  [/Safe blind pick|Safe to blind/, () => ['Safe blind', 'g', 4]],
+  [/Risky blind/, () => ['Risky blind', 'b', 6]],
+  [/Strong bot-lane duo synergy with (.+?)\./, m => ['Duo w/ ' + m[1], 'g', 7]],
+  [/Strong jungle synergy with (.+?)\./, m => ['Synergy w/ ' + m[1], 'g', 6]],
+  [/In our games it's (\d+-\d+) alongside (.+?)\./, m => [m[1] + ' with ' + m[2], 'g', 8]],
+  [/Caution — only (\d+-\d+) with (.+?) in our games/, m => [m[1] + ' with ' + m[2], 'b', 8]],
+  [/Enemy is stacking (\d+) tanks/, m => ['Good vs ' + m[1] + ' tanks', 'g', 6]],
+  [/Soaks the burst from (.+?) and/, m => ['Tanks ' + m[1], 'g', 5]],
+  [/has no (AP|AD) damage/, m => ['Adds ' + m[1] + ' damage', 'g', 9]],
+  [/Your team has no AP yet/, () => ['Adds AP', 'g', 8]],
+  [/Your team has no frontline yet/, () => ['Team needs a tank', 'g', 7]],
+  [/Second marksman/, () => ['2nd marksman', 'b', 10]],
+  [/better picked after your ADC/, () => ['Pick after ADC', 'b', 6]],
+  [/lock it early|worth taking early/, () => ['Take early', 'g', 5]],
+  [/Answers their HIGH-threat/, () => ['Safe vs dive', 'g', 5]],
+  [/Their comp is LOW threat/, () => ['Out-scale them', 'g', 4]],
+  [/Adds the CC/, () => ['Adds CC', 'g', 5]],
+  [/Protects your hypercarry/, () => ['Peels carry', 'g', 4]],
+  [/^Risky bot/, () => ['Risky bot 2v2', 'b', 6]],
+  [/^(.+?) can play it if needed/, m => [m[1].split(' ')[0] + ' can play', 'i', 2]],
+  [/Your best blind pick/, () => ['Best blind', 'g', 6]],
+  [/One of your best right now|One of your easiest tops/, () => ['Comfort', 'g', 5]],
+  [/support is an enchanter/, () => ['Fits enchanter', 'g', 7]],
+  [/support engages/, () => ['Fits engage sup', 'g', 7]],
+  [/support is a mage/, () => ['Fits mage sup', 'g', 7]],
+  [/Lulu \+ Yunara/, () => ['Lulu combo', 'g', 8]],
+  [/Seraphine is a strong pairing/, () => ['Sera combo', 'g', 7]],
+  [/windwall/, () => ['Yasuo blocks you', 'b', 8]],
+  [/Braum blocks/, () => ['Braum blocks you', 'b', 8]],
+  [/Heavy tank comp/, () => ['Bad vs tanks', 'b', 7]],
+  [/You need range here/, () => ['Range wins here', 'g', 7]],
+  [/Heavy dive onto/, () => ['Weak vs dive', 'b', 7]],
+  [/Hard lane with an? (.+?) who/, m => ['Weak lane w/ ' + m[1], 'b', 6]],
+  [/Xayah R dodges/, () => ['R dodges dive', 'g', 7]],
+  [/Safe into their dive/, () => ['Safe vs dive', 'g', 6]],
+  [/Their (.+?) hooks/, m => ['Safe vs ' + m[1], 'g', 7]],
+  [/Your (.+?) may roam/, m => ['Survives w/ ' + m[1], 'g', 6]],
+  [/Sylas steals/, () => ['Sylas steals R', 'b', 10]],
+  [/Don't blind Malphite/, () => ['Don\'t blind', 'b', 6]],
+  [/mostly AD: Malphite/, () => ['Armor vs AD', 'g', 7]],
+  [/Gwen shreds tanks|you deal with tanks well/, () => ['Good vs tanks', 'g', 6]],
+  [/Still learning/, () => ['Learning', 'i', 3]],
+  [/needs jungle help/, () => null],
+]
+function reasonChips(r) {
+  const out = []
+  for (const s of String(r || '').split(/(?<=[.!])\s+/)) {
+    for (const [re, fn] of _CHIP_RULES) { const m = s.match(re); if (m) { const c = fn(m); if (c && !out.some(o => o[0] === c[0])) out.push(c); break } }
+  }
+  const good = out.filter(c => c[1] !== 'b').sort((a, b) => b[2] - a[2]).slice(0, 3)
+  const bad = out.filter(c => c[1] === 'b').sort((a, b) => b[2] - a[2]).slice(0, 2)
+  return bad.concat(good)
+}
+function chipsHtml(r, sub) {
+  // the card sub-line already shows "X% over N of your games": don't repeat it as a chip
+  const cs = reasonChips(r).filter(c => !(sub && /of your games/.test(sub) && /\d+g · \d+%$/.test(c[0])))
+  if (!cs.length) return ''
+  return `<div class="sug-chips">${cs.map(c => `<span class="sc-${c[1]}">${c[1] === 'b' ? '✗ ' : c[1] === 'g' ? '✓ ' : ''}${esc(c[0])}</span>`).join('')}</div>`
+}
+// First clause of a long sentence (for the side panel): cut at the first em dash / semicolon / period.
+function shortLine(s) { const t = String(s || '').split(/ — |; |\. /)[0].replace(/\.$/, ''); return t.length > 90 ? t.slice(0, 88) + '…' : t }
 function trimReason(r) {
   const ss = String(r || '').split(/(?<=[.!])\s+/).filter(x => x.trim())
   if (ss.length <= 2) return r
@@ -6726,7 +6799,7 @@ function renderSuggestions() {
     const scoreColor = v ? v.color : (s.score>=78?'var(--green)':s.score>=60?'var(--gold)':'var(--gray)')
     const badge = s.best ? `<span class="best-badge">BEST</span>` : ''
     const verdictTag = (!isBan && v) ? `<span class="verdict-tag" style="color:${v.color};border-color:${v.color}55">${v.label}</span>` : ''
-    html+=`<div class="sug-item ${isBan?'ban':'pick'}${s.best?' best':''}" onclick="selectChamp(${s.id},event,${s.role?`'${s.role}'`:'undefined'})" title="Click to add ${esc(c.name)} to the draft">
+    html+=`<div class="sug-item ${isBan?'ban':'pick'}${s.best?' best':''}" onclick="selectChamp(${s.id},event,${s.role?`'${s.role}'`:'undefined'})" title="${esc(isBan ? 'Click to add ' + c.name : (s.reason || ('Click to add ' + c.name)))}">
       <div class="sug-top">
         <span class="sug-num">${i+1}</span>
         <div class="sug-img"><img src="${c.img}" alt="${c.name}"/></div>
@@ -6736,7 +6809,7 @@ function renderSuggestions() {
         </div>
         <span class="sug-score" style="color:${scoreColor}">${s.score}</span>
       </div>
-      ${s.reason?`<div class="sug-reason">${trimReason(s.reason)}</div>`:''}
+      ${s.reason?(isBan?`<div class="sug-reason">${trimReason(String(s.reason).replace(/^Ban: .*? · /, ''))}</div>`:chipsHtml(s.reason, s.sub)):''}
     </div>`
   })
   const empty = mainTab === 'solo'
@@ -7403,12 +7476,9 @@ function renderComp() {
       const tplRec = (archetypeWinRates().rec || {})[arch]
       html += `<div class="wc-block ${usCls}">
         <div class="wc-lbl">Your comp plan</div>
-        <div class="wc-item">Building: <b>${arch}</b> · <b>${timingLabel(p.timing)}</b>${tpl ? ` — template: <b>“${tpl.name}”</b>${tplRec && tplRec.w + tplRec.l ? ` (our record <b>${tplRec.w}-${tplRec.l}</b>)` : ''}` : ''}</div>
-        ${tpl && p.n < 5 ? `<div class="wc-item" style="color:var(--gray-l)">To complete it: ${tpl.finish}.</div>` : ''}
-        <div class="wc-item" style="color:var(--gray-l)">${WINCON[arch]||''} ${timingAdvice(p.timing)}</div>
-        ${p.n >= 3 ? `<div class="wc-item" style="color:var(--gray-l)">${powerSpikeWindow(p.timing)}</div>` : ''}
-        <div class="wc-item">${needs.length ? 'Need next: ' + needs.slice(0, 2).map((n, i) => (i ? '② ' : '① ') + '<b>' + n + '</b>').join(' · ') : 'Core boxes covered ✓ — now pick for power & matchups'}</div>
-        ${styleLine}
+        <div class="wc-item"><b>${arch}</b> · ${timingLabel(p.timing)}${tplRec && tplRec.w + tplRec.l ? ` · you're <b>${tplRec.w}-${tplRec.l}</b> on it` : ''}</div>
+        <div class="wc-item">${needs.length ? 'Need: ' + needs.slice(0, 2).map(n => '<b>' + n + '</b>').join(' · ') : 'Comp covered ✓ — pick for power & matchups'}</div>
+        ${p.n >= 3 && WINCON[arch] ? `<div class="wc-item" style="color:var(--gray-l)">Win by: ${shortLine(WINCON[arch])}</div>` : ''}
       </div>`
     }
     // ⚔ STYLE MATCHUP (coach asks): explicit archetype-vs-archetype verdict with each side's
@@ -7424,26 +7494,24 @@ function renderComp() {
       const ours = (archetypeWinRates().rec || {})[oa]
       const chips = pr => `engage ${pr.engage || 0} · peel ${pr.peel || 0} · CC ${pr.cc || 0} · frontline ${pr.frontline || 0} · threats ${pr.threats || 0}`
       let inner = `<div class="wc-item"><b>${oa}</b> vs <b>${ea}</b> — <b style="color:${verdict[1]}">${verdict[0]}</b></div>
-        <div class="wc-item" style="color:var(--gray-l)">We win by: ${WINCON[oa] || '—'}</div>
-        <div class="wc-item" style="color:var(--gray-l)">They win by: ${WINCON[ea] || '—'}</div>
-        <div class="wc-item" style="color:var(--gray-d);font-size:10px">us: ${chips(p)} &nbsp;|&nbsp; them: ${chips(e)}</div>`
+        <div class="wc-item" style="color:var(--gray-l)" title="${esc('We win by: ' + (WINCON[oa] || '—') + ' | They win by: ' + (WINCON[ea] || '—'))}">They want: ${shortLine(WINCON[ea] || '—').replace(/\byour\b/g, 'their')}</div>`
       const histBits = []
       if (vs && vs.w + vs.l) histBits.push(`vs ${ea} comps we're <b>${vs.w}-${vs.l}</b>`)
       if (ours && ours.w + ours.l) histBits.push(`our ${oa} comps go <b>${ours.w}-${ours.l}</b>`)
-      if (histBits.length) inner += `<div class="wc-item">📚 Scrim history: ${histBits.join(' · ')}.</div>`
+      if (histBits.length) inner += `<div class="wc-item">📚 ${histBits.join(' · ')}</div>`
       if (p.timing === 'scaling' && e.timing === 'early') {
         let sum = 0, n = 0
         for (const g of Object.values(ingestGames()[modeKey()] || {})) if (g.macro && g.macro.gd14 != null) { sum += g.macro.gd14; n++ }
         const gd = n >= 3 ? ` (our recorded games average <b>${sum >= 0 ? '+' : ''}${(sum / n / 1000).toFixed(1)}k</b> @14 — plan for it)` : ''
-        inner += `<div class="wc-item" style="color:var(--gray-l)">⏳ Observation: they spike first on paper. ${powerSpikeWindow(p.timing)}${gd} In your recorded team games, being ahead at 14 won 74% and behind won 28% — so don't concede the early game; contest plates and first tower with lane priority.</div>`
+        inner += `<div class="wc-item" style="color:var(--gray-l)" title="In your recorded team games, ahead at 14 won 74%, behind won 28%.">⏳ They spike first: don't give up early plates and first tower${gd ? ' ·' + gd.replace(/ — plan for it\)/, ')') : ''}.</div>`
       }
       const disTools = (e.champs || []).filter(c => PEEL.has(c.id)).map(c => c.name)
       if ((p.engage >= 2 || oa === 'Engage' || oa === 'Dive') && disTools.length >= 2) {
         const answersOpen = DS[mySide].picks.filter(Boolean).length < 5
-        inner += `<div class="wc-item" style="color:#E87A65">⚠ Their peel/disengage (${disTools.join(', ')}) blunts our engage — a pattern we LOSE to.${answersOpen ? ' Answers still open: add poke/siege or a flank angle with the remaining picks.' : ''}</div>`
+        inner += `<div class="wc-item" style="color:#E87A65">⚠ ${disTools.join(', ')} disengage our engage — we lose this.${answersOpen ? ' Add poke or a flank.' : ''}</div>`
       }
       // EXPECTATION MANAGEMENT (video spec): an uphill call should come with a mindset line.
-      if (verdict[0] === 'UNFAVORABLE') inner += `<div class="wc-item" style="color:var(--gray-l)">🧠 Expectation check: this style matchup is uphill — being behind early is NORMAL here, not a sign it's lost. Don't tilt into even fights; play only your win condition and take what they give.</div>`
+      if (verdict[0] === 'UNFAVORABLE') inner += `<div class="wc-item" style="color:var(--gray-l)">🧠 Uphill: being behind early is normal. Don't force even fights.</div>`
       html += `<div class="wc-block ${usCls}"><div class="wc-lbl">⚔ Style matchup</div>${inner}</div>`
     }
     // Compiled from history: enemy champs / comps the roster keeps losing to.
@@ -7453,7 +7521,7 @@ function renderComp() {
       if (st.champs.length) bits.push(st.champs.slice(0, 4).map(c => `${c.name} (${c.w}-${c.l})`).join(', '))
       if (st.archs.length) bits.push(st.archs.slice(0, 2).map(a => `${a.arch} comps (${a.w}-${a.l})`).join(', '))
       if (st.timing.length) bits.push(st.timing.slice(0, 1).map(t => `${t.timing}-game comps (${t.w}-${t.l})`).join(', '))
-      if (bits.length) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Roster struggles vs</div><div class="wc-item">${bits.join(' · ')} — worth banning or drafting around.</div></div>`
+      if (bits.length) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Roster struggles vs</div><div class="wc-item">${bits.join(' · ')}</div></div>`
     }
     if (e.n) {
       const earch = compArchetype(e)
