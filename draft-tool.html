@@ -1897,7 +1897,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.yourlane2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.banrec'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6640,6 +6640,24 @@ function sitChipsFor(s) {
     return r.vs.concat(r.with).map(x => [x[0], x[1], 12])
   } catch { return [] }
 }
+// Ban-card record (Adam 2026-12-23: no "roster struggles" block; put it on the bans instead).
+// Team tabs: the team's record vs this champ. Solo/Norms: Adam's record vs it. Losing records only.
+let _brCache = null, _brAt = 0, _brTab = ''
+function banRecordChip(id) {
+  try {
+    if (!_brCache || Date.now() - _brAt > 30000 || _brTab !== mainTab) {
+      _brCache = {}; _brAt = Date.now(); _brTab = mainTab
+      if (mainTab === 'ranked5' || mainTab === 'flex') {
+        for (const c of strugglesAgainst().champs) _brCache[NAME_ID[c.name]] = [c.w, c.l, 'We’re']
+      } else {
+        for (const g of sitIndex()) if (g.picks.monkeydadam) for (const e of g.enemy) { const r = _brCache[e] = _brCache[e] || [0, 0, 'You’re']; r[g.win ? 0 : 1]++ }
+        for (const k of Object.keys(_brCache)) { const r = _brCache[k]; if (r[0] + r[1] < 2 || r[1] <= r[0]) delete _brCache[k] }
+      }
+    }
+    const r = _brCache[id]; if (!r) return ''
+    return `<div class="sug-chips"><span class="sc-b">✗ ${r[2]} ${r[0]}-${r[1]} vs it</span></div>`
+  } catch { return '' }
+}
 function chipsHtml(r, sub, s) {
   // the card sub-line already shows "X% over N of your games": don't repeat it as a chip
   const sit = sitChipsFor(s)
@@ -6920,7 +6938,7 @@ function renderSuggestions() {
         </div>
         <span class="sug-score" style="color:${scoreColor}">${s.score}</span>
       </div>
-      ${s.reason?(isBan?`<div class="sug-reason">${trimReason(String(s.reason).replace(/^Ban: .*? · /, ''))}</div>`:chipsHtml(s.reason, s.sub, s)):''}
+      ${s.reason?(isBan?`${banRecordChip(s.id)}<div class="sug-reason">${trimReason(String(s.reason).replace(/^Ban: .*? · /, ''))}</div>`:chipsHtml(s.reason, s.sub, s)):''}
     </div>`
   })
   const empty = mainTab === 'solo'
@@ -7626,7 +7644,7 @@ function renderComp() {
       html += `<div class="wc-block ${usCls}"><div class="wc-lbl">⚔ Style matchup</div>${inner}</div>`
     }
     // Compiled from history: enemy champs / comps the roster keeps losing to.
-    if (mainTab === 'ranked5' || mainTab === 'flex') {
+    if (false) {   // roster struggles moved onto the ban cards (banRecordChip)
       const st = strugglesAgainst()
       const bits = []
       if (st.champs.length) bits.push(st.champs.slice(0, 4).map(c => `${c.name} (${c.w}-${c.l})`).join(', '))
