@@ -1897,7 +1897,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.lanes'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.sitrec'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6230,7 +6230,8 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   const roleTags = ROLE_TAGS[soloRole] || []
   const picks = []
   // The enemy laner we'll face (enemy champ that plays our role) — for matchup history.
-  const laner = enemyPicks.find(id => { const cr = champRoles(id); return cr.size ? cr.has(soloRole) : (primaryRole(id) === soloRole) })
+  // the actual laner: role slot / main role first (a flex mid like Hwei is not our ADC opponent when a real ADC is locked)
+  const laner = enemyPicks.find(id => primaryRole(id) === soloRole) || enemyPicks.find(id => { const cr = champRoles(id); return cr.size ? cr.has(soloRole) : false })
   // B2 (spec): classify the visible enemy comp's THREAT PROFILE — the one pool rule that
   // matters solo: safe/self-sufficient vs high threat, stat-stick vs low threat.
   const eprof = enemyPicks.length >= 3 ? profileOfIds(enemyPicks) : null
@@ -6595,9 +6596,52 @@ function reasonChips(r) {
   const bad = out.filter(c => c[1] === 'b').sort((a, b) => b[2] - a[2]).slice(0, 2)
   return bad.concat(good)
 }
-function chipsHtml(r, sub) {
+// SITUATIONAL RECORDS (Adam 2026-12-23): totals don't matter; what matters is "you're 0-5 vs Sylas"
+// or "4-1 with Lulu". From every recorded Summoner's Rift game (all tabs, no ARAM/Arena): this
+// player on this champ, vs each enemy champ on the board and with each ally champ already locked.
+let _sitIdx = null, _sitIdxAt = 0
+function sitIndex() {
+  if (_sitIdx && Date.now() - _sitIdxAt < 30000) return _sitIdx
+  const idx = []
+  const st = ingestGames()
+  for (const k of Object.keys(st)) for (const g of Object.values(st[k] || {})) {
+    if (!g || g.win == null || ARAMISH_QUEUES.has(g.q)) continue
+    const picks = g.picks || {}, enemy = (g.enemy || []).map(e => +(e.cid || e)).filter(Boolean)
+    idx.push({ win: !!g.win, picks, allies: Object.values(picks).map(Number), enemy })
+  }
+  _sitIdx = idx; _sitIdxAt = Date.now(); return idx
+}
+function sitRecords(champId, playerKey, allyIds, enemyIds) {
+  const idx = sitIndex(), vs = {}, wi = {}
+  const pk = playerKey ? String(playerKey).toLowerCase() : null
+  for (const g of idx) {
+    const mine = pk ? +g.picks[pk] === +champId : g.allies.includes(+champId)
+    if (!mine) continue
+    for (const e of enemyIds) if (g.enemy.includes(+e)) { const r = vs[e] = vs[e] || [0, 0]; r[g.win ? 0 : 1]++ }
+    for (const a of allyIds) if (a !== champId && g.allies.includes(+a)) { const r = wi[a] = wi[a] || [0, 0]; r[g.win ? 0 : 1]++ }
+  }
+  // Adam's solo matchup history from the Riot pull (laner records) adds to "vs".
+  if (pk === 'monkeydadam') for (const e of enemyIds) { const r = soloMatchupRec(champId, e); if (r && !(vs[e] && vs[e][0] + vs[e][1] >= r.g)) vs[e] = [r.w, r.l] }
+  const fmt = (o, word) => Object.entries(o).filter(([, r]) => r[0] + r[1] >= 2)
+    .map(([id, r]) => { const n = r[0] + r[1], wr = r[0] / n; return [`${r[0]}-${r[1]} ${word} ${CHAMPS[id]?.name || '?'}`, wr >= 0.6 ? 'g' : wr <= 0.4 ? 'b' : 'i', Math.abs(wr - 0.5) * Math.min(n, 6)] })
+    .sort((a, b) => b[2] - a[2])
+  return { vs: fmt(vs, 'vs').slice(0, 2), with: fmt(wi, 'with').slice(0, 1) }
+}
+function sitChipsFor(s) {
+  try {
+    if (!s || !s.id) return []
+    const es = mySide === 'blue' ? 'red' : 'blue'
+    const allyIds = DS[mySide].picks.filter(Boolean), enemyIds = DS[es].picks.filter(Boolean)
+    if (!allyIds.length && !enemyIds.length) return []
+    const rp = isAdamish() ? 'monkeydadam' : ((roster.find(p => p.active && p.role === s.role && !p.fill) || {}).name || null)
+    const r = sitRecords(s.id, rp, allyIds, enemyIds)
+    return r.vs.concat(r.with).map(x => [x[0], x[1], 12])
+  } catch { return [] }
+}
+function chipsHtml(r, sub, s) {
   // the card sub-line already shows "X% over N of your games": don't repeat it as a chip
-  const cs = reasonChips(r).filter(c => !(sub && /of your games/.test(sub) && /\d+g · \d+%$/.test(c[0])))
+  const sit = sitChipsFor(s)
+  const cs = sit.filter(c => c[1] === 'b').concat(reasonChips(r).filter(c => !(sub && /of your games/.test(sub) && /\d+g · \d+%$/.test(c[0])))).concat(sit.filter(c => c[1] !== 'b')).slice(0, 6)
   if (!cs.length) return ''
   return `<div class="sug-chips">${cs.map(c => `<span class="sc-${c[1]}">${c[1] === 'b' ? '✗ ' : c[1] === 'g' ? '✓ ' : ''}${esc(c[0])}</span>`).join('')}</div>`
 }
@@ -6874,7 +6918,7 @@ function renderSuggestions() {
         </div>
         <span class="sug-score" style="color:${scoreColor}">${s.score}</span>
       </div>
-      ${s.reason?(isBan?`<div class="sug-reason">${trimReason(String(s.reason).replace(/^Ban: .*? · /, ''))}</div>`:chipsHtml(s.reason, s.sub)):''}
+      ${s.reason?(isBan?`<div class="sug-reason">${trimReason(String(s.reason).replace(/^Ban: .*? · /, ''))}</div>`:chipsHtml(s.reason, s.sub, s)):''}
     </div>`
   })
   const empty = mainTab === 'solo'
