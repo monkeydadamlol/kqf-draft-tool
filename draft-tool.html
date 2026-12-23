@@ -1897,7 +1897,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.rightpanel'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.lanes'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5087,6 +5087,43 @@ function rosterInsights() {
 // the only lane that correlates with winning (mid behind 500+ = 4-11); top is behind in wins and
 // losses alike (10-8 when behind) and does not decide games. So in Ranked 5's, counterpick
 // weight moves off top and onto mid. Other modes unchanged.
+// ── LANE STATES + PUSH (Adam 2026-12-23: "we never want to draft 3 losing lanes" and "it's
+// important who can get push and who can't"). Lane state comes from op.gg's real matchup win rate
+// vs the actual laner (bot = ADC vs ADC, else support vs support). Push = how well the champ
+// shoves a wave (curated; default by class): high push = lane priority for jungle/objectives.
+const PUSH_HIGH = new Set(['Lux', 'Xerath', 'Ziggs', 'Syndra', 'Orianna', 'Viktor', 'Anivia', 'Malzahar', 'Hwei', 'Mel', 'Taliyah', 'Azir', 'Cassiopeia', 'Vex', 'Brand', 'Heimerdinger', 'Karthus', 'Swain', 'Lissandra', 'Aurelion Sol', 'Sivir', 'Miss Fortune', 'Jinx', 'Caitlyn', 'Jhin', 'Varus', 'Smolder', 'Xayah', 'Lucian', 'Corki', 'Gangplank', 'Jayce', 'Kennen', 'Rumble', 'Gragas', 'Mordekaiser', 'Sion', 'Seraphine', 'Karma', 'Zoe', 'Twisted Fate', 'Ryze', 'Ahri', 'Annie', 'Neeko', 'Zyra', "Vel'Koz", 'Morgana', 'Ashe', 'Kog\'Maw', 'Aphelios', 'Ezreal', 'Quinn', 'Teemo', 'Yorick', 'Tryndamere'])
+const PUSH_LOW = new Set(['Samira', 'Nilah', 'Vayne', 'Kalista', 'Fizz', 'Akali', 'Qiyana', 'Fiora', 'Camille', 'Irelia', 'Riven', 'Jax', 'Darius', 'Garen', 'Dr. Mundo', "K'Sante", 'Nasus', 'Shen', 'Olaf', 'Volibear', 'Renekton', 'Kayle', 'Kled', 'Poppy', 'Sett', 'LeBlanc', 'Zed', 'Kassadin', 'Pantheon', 'Rengar', 'Illaoi', 'Ambessa'])
+function pushPower(id) {
+  const c = CHAMPS[id]; if (!c) return 0.5
+  if (PUSH_HIGH.has(c.name)) return 0.9
+  if (PUSH_LOW.has(c.name)) return 0.25
+  const t = c.tags || []
+  return t[0] === 'Mage' ? 0.75 : t[0] === 'Marksman' ? 0.7 : t[0] === 'Assassin' ? 0.4 : 0.45
+}
+const LANE_OF = { top: 'top', mid: 'mid', adc: 'bot', support: 'bot' }
+// 'win' | 'lose' | 'even' | null (opponent not locked) for one champ in one role.
+function laneStateOf(id, role, enemySide) {
+  const opp = laneOpponent(role, enemySide); if (!id || !opp) return null
+  const wr = oppWinRate(CHAMPS[id]?.name, CHAMPS[opp]?.name)
+  if (wr == null) return null
+  return wr >= 51.5 ? 'win' : wr <= 48.5 ? 'lose' : 'even'
+}
+// Our three lanes right now: { top, mid, bot } → state, plus who pushes.
+function ourLanes(side, enemySide, override) {
+  const out = {}
+  for (const lane of ['top', 'mid', 'bot']) {
+    const roles = lane === 'bot' ? ['adc', 'support'] : [lane]
+    let st = null, push = null
+    for (const r of roles) {
+      const id = (override && override.role === r) ? override.id : champInRole(side, r)
+      if (!id) continue
+      if (st == null) st = laneStateOf(id, r, enemySide)
+      if (r !== 'support') push = pushPower(id)
+    }
+    out[lane] = { state: st, push }
+  }
+  return out
+}
 const LANE_PRIORITY_R5 = { mid: 1.4, jungle: 1.15, support: 1.0, adc: 1.0, top: 0.7 }
 const lanePriority = r => mainTab === 'ranked5' ? (LANE_PRIORITY_R5[r] || 1) : 1
 // §5.2: clashBias is a SWITCH rather than baked in, so it can be tested (§7 H1). Default on;
@@ -5613,6 +5650,22 @@ function computeSuggestions() {
       // TWO MARKSMEN (same data): 2 marksmen win 48.1% vs 49.9%, and a 2nd marksman in MID or
       // SUPPORT wins only 44%. Top/jungle marksmen are fine. No marksman at all is NOT a penalty
       // (53%, an early-game plan).
+      // THREE LOSING LANES guard + lane push. Only for our side and laning roles.
+      let laneGuard = 0, laneNote = ''
+      if (isOurs && LANE_OF[role]) {
+        const L = ourLanes(mySide, enemySide, { role, id: c.id }), myLane = LANE_OF[role]
+        const othersLosing = ['top', 'mid', 'bot'].filter(l => l !== myLane && L[l].state === 'lose').length
+        const mine = L[myLane].state
+        if (othersLosing >= 2 && mine === 'lose') { laneGuard -= 0.22; laneNote = '3rd losing lane' }
+        else if (othersLosing >= 2 && mine == null && laneOutlook(c.id, role).gold14 < -150) { laneGuard -= 0.08; laneNote = 'Need a winning lane' }
+        else if (othersLosing >= 1 && mine === 'win') { laneGuard += 0.05; laneNote = 'Balances a losing lane' }
+        if (role !== 'support') {
+          const pushers = ['top', 'mid', 'bot'].filter(l => l !== myLane && (L[l].push || 0) >= 0.8).length
+          const pp = pushPower(c.id)
+          if (pp >= 0.8 && pushers === 0) { laneGuard += (role === 'mid' ? 0.05 : 0.03); laneNote = laneNote || 'Gives lane priority' }
+          else if (pp <= 0.3 && pushers === 0 && ['top', 'mid', 'bot'].filter(l => l !== myLane && L[l].push != null).length >= 1) { laneGuard -= 0.03; laneNote = laneNote || 'No push anywhere' }
+        }
+      }
       let marksAdj = 0, marksNote = ''
       if (isOurs && c.tags[0] === 'Marksman' && role !== 'adc' && pAlly.some(id => CHAMPS[id] && CHAMPS[id].tags[0] === 'Marksman')) {
         if (role === 'mid' || role === 'support') { marksAdj = -0.14; marksNote = 'Second marksman in ' + (role === 'mid' ? 'mid' : 'support') + ': these teams win only ~44%.' }
@@ -5685,7 +5738,7 @@ function computeSuggestions() {
         && !((entry && (entry.games || 0) >= 3) || rolePrefTier(c.id, role) || comfortF > 0)) ? 0.35 : 1
       const score = famScore * W.fam + (m.score * fit) * W.meta + proPk * W.pro
                   + (lane || 0) * wLane + comp * wComp + others * wOthers + syn * wSyn
-                  + laneStrEff * 0.06 + timingFit + timing + flexVal + conceptAlign + clashB + (histBonus + rgPair) * 1.25 + archBoost * comfortGuard * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) * (enemyNarrow ? 1.3 : 1) + styleBoost + modeBias + itemBoost + dmgBalance * comfortGuard + luluAdj + marksAdj + botAdj + pickOrderAdj + comfortF * 0.03 - metaPen - cByPen - offRolePen - kitPen
+                  + laneStrEff * 0.06 + timingFit + timing + flexVal + conceptAlign + clashB + (histBonus + rgPair) * 1.25 + archBoost * comfortGuard * (1.6 + Math.min(1, (enemyProfile.n || 0) / 5) * 1.4) * (enemyNarrow ? 1.3 : 1) + styleBoost + modeBias + itemBoost + dmgBalance * comfortGuard + luluAdj + marksAdj + laneGuard + botAdj + pickOrderAdj + comfortF * 0.03 - metaPen - cByPen - offRolePen - kitPen
       const sc100 = Math.max(0, Math.round(score * 100))
       // GATED player: in the gated mode (e.g. Shane in Ranked 5's), only suggest champs
       // in their vouched pool for their role — don't propose off-pool picks for them.
@@ -5709,6 +5762,7 @@ function computeSuggestions() {
         if (botNote) reason = `${botNote.charAt(0).toUpperCase() + botNote.slice(1)}. ` + (reason || '')
         if (earlyNote) reason = (reason ? reason + ' ' : '') + earlyNote
         if (marksNote) reason = (reason ? reason + ' ' : '') + marksNote
+        if (laneNote) reason = (reason ? reason + ' ' : '') + laneNote + '.'
         if (flexVal >= 0.03) reason = (reason ? reason + ' ' : '') + `Flexes ${[...champRoles(c.id)].length || 2} roles — hides your intent${mySide === 'red' ? ' (extra value on red)' : ''}.`
         // A5 (spec): say WHICH enemy threat profile this pick answers.
         const tpE = threatProfileOf(enemyProfile)
@@ -6482,8 +6536,7 @@ const _CHIP_RULES = [
   [/Risky blind/, () => ['Risky blind', 'b', 6]],
   [/Strong bot-lane duo synergy with (.+?)\./, m => ['Duo w/ ' + m[1], 'g', 7]],
   [/Strong jungle synergy with (.+?)\./, m => ['Synergy w/ ' + m[1], 'g', 6]],
-  [/In our games it's (\d+-\d+) alongside (.+?)\./, m => [m[1] + ' with ' + m[2], 'g', 8]],
-  [/Caution — only (\d+-\d+) with (.+?) in our games/, m => [m[1] + ' with ' + m[2], 'b', 8]],
+  [/In our games it's (\d+-\d+) alongside (.+?)\.|Caution — only (\d+-\d+) with (.+?) in our games/, () => null],
   [/Enemy is stacking (\d+) tanks/, m => ['Good vs ' + m[1] + ' tanks', 'g', 6]],
   [/Soaks the burst from (.+?) and/, m => ['Tanks ' + m[1], 'g', 5]],
   [/has no (AP|AD) damage/, m => ['Adds ' + m[1] + ' damage', 'g', 9]],
@@ -6521,6 +6574,11 @@ const _CHIP_RULES = [
   [/Gwen shreds tanks|you deal with tanks well/, () => ['Good vs tanks', 'g', 6]],
   [/Still learning/, () => ['Learning', 'i', 3]],
   [/needs jungle help/, () => null],
+  [/^3rd losing lane/, () => ['3rd losing lane', 'b', 11]],
+  [/^Need a winning lane/, () => ['Need a winning lane', 'b', 8]],
+  [/^Balances a losing lane/, () => ['Balances losing lane', 'g', 8]],
+  [/^Gives lane priority/, () => ['Gives push/prio', 'g', 6]],
+  [/^No push anywhere/, () => ['No push', 'b', 5]],
   [/Durable frontline/, () => ['Frontline', 'i', 3]],
   [/Front-loaded/, () => ['Early power', 'i', 3]],
   [/Scales into the late game/, () => ['Scales late', 'i', 3]],
@@ -7657,6 +7715,15 @@ function simplifyCompPanel(html) {
   }
   const li = x => `<div class="wc-item" title="${esc(x.full || x.t)}"><b>${esc(x.l)}</b>${x.t ? ': ' + esc(x.t) : ''}</div>`
   let out = keep.join('')
+  try {
+    const es = mySide === 'blue' ? 'red' : 'blue', L = ourLanes(mySide, es)
+    const ic = s => s === 'win' ? '<b style="color:var(--green)">✓</b>' : s === 'lose' ? '<b style="color:#E87A65">✗</b>' : s === 'even' ? '<b style="color:var(--gold)">=</b>' : '<span style="color:var(--gray)">?</span>'
+    const pu = p => p == null ? '' : p >= 0.8 ? ' <span title="pushes / has lane priority" style="color:var(--green)">⇧</span>' : p <= 0.3 ? ' <span title="weak wave clear: no lane priority" style="color:#E87A65">⇩</span>' : ''
+    const nLose = ['top', 'mid', 'bot'].filter(l => L[l].state === 'lose').length
+    if (['top', 'mid', 'bot'].some(l => L[l].state != null || L[l].push != null)) {
+      out += `<div class="wc-block ${nLose >= 2 ? 'r' : 'b'}"><div class="wc-lbl">Lanes ${nLose >= 2 ? '<span style="color:#E87A65">· ' + nLose + ' losing</span>' : ''}</div><div class="wc-item" title="✓ wins lane · ✗ loses · = even · ? laner not locked. ⇧ pushes (lane priority) · ⇩ weak push">Top ${ic(L.top.state)}${pu(L.top.push)} &nbsp;·&nbsp; Mid ${ic(L.mid.state)}${pu(L.mid.push)} &nbsp;·&nbsp; Bot ${ic(L.bot.state)}${pu(L.bot.push)}</div></div>`
+    }
+  } catch {}
   if (plan.length) out += `<div class="wc-block b"><div class="wc-lbl">Game plan</div>${plan.slice(0, 6).map(x => `<div class="wc-item">${esc(x)}</div>`).join('')}</div>`
   if (warn.length) out += `<div class="wc-block r"><div class="wc-lbl" style="color:#E87A65">⚠ Watch out</div>${warn.slice(0, 4).map(li).join('')}</div>`
   if (edge.length) out += `<div class="wc-block b"><div class="wc-lbl" style="color:var(--green)">✓ Your edges</div>${edge.slice(0, 3).map(li).join('')}</div>`
