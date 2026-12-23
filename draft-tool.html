@@ -1898,7 +1898,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.blind'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.gank'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5696,6 +5696,12 @@ function computeSuggestions() {
           if (pp >= 0.8 && pushers === 0) { laneGuard += (role === 'mid' ? 0.05 : 0.03); laneNote = laneNote || 'Gives lane priority' }
           else if (pp <= 0.3 && pushers === 0 && ['top', 'mid', 'bot'].filter(l => l !== myLane && L[l].push != null).length >= 1) { laneGuard -= 0.03; laneNote = laneNote || 'No push anywhere' }
         }
+        // JUNGLE-GANK FIT (Coach Rogue video): a laner with hard CC turns our jungler's ganks into kills.
+        const ourJg = champInRole(mySide, 'jungle'), hasCC = id => CC.has(+id) || ENGAGE.has(+id)
+        if (ourJg && hasCC(c.id)) { laneGuard += 0.03; laneNote = laneNote || ('Gank setup for ' + CHAMPS[ourJg].name) }
+      } else if (isOurs && role === 'jungle') {
+        const ccLanes = ['top', 'mid', 'adc', 'support'].filter(r => { const x = champInRole(mySide, r); return x && (CC.has(+x) || ENGAGE.has(+x)) }).length
+        if (ccLanes >= 2 && (CC.has(+c.id) || ENGAGE.has(+c.id) || (CHAMPS[c.id]?.tags || [])[0] === 'Assassin')) { laneGuard += 0.03; laneNote = 'Ganks your CC lanes' }
       }
       let marksAdj = 0, marksNote = ''
       if (isOurs && c.tags[0] === 'Marksman' && role !== 'adc' && pAlly.some(id => CHAMPS[id] && CHAMPS[id].tags[0] === 'Marksman')) {
@@ -6611,6 +6617,8 @@ const _CHIP_RULES = [
   [/^Balances a losing lane/, () => ['Balances losing lane', 'g', 8]],
   [/^Gives lane priority/, () => ['Gives push/prio', 'g', 6]],
   [/^No push anywhere/, () => ['No push', 'b', 5]],
+  [/^Gank setup for (.+?)\./, m => ['Gank setup for ' + m[1], 'g', 5]],
+  [/^Ganks your CC lanes/, () => ['Ganks your CC lanes', 'g', 5]],
   [/Durable frontline/, () => ['Frontline', 'i', 3]],
   [/Front-loaded/, () => ['Early power', 'i', 3]],
   [/Scales into the late game/, () => ['Scales late', 'i', 3]],
