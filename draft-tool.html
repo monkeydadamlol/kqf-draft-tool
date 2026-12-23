@@ -1897,7 +1897,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.whychips'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.rightpanel'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -7566,7 +7566,7 @@ function renderComp() {
     const themEx = exodiaClusters(DS[otherSide()].picks.filter(Boolean), p)
     if (themEx.length) html += `<div class="wc-block ${themCls}"><div class="wc-lbl" style="color:#E87A65">🃏 They Exodia us</div>${themEx.map(x => `<div class="wc-item">${x.label} — answer it with the remaining picks${mainTab === 'ranked5' ? ' (phase-2 ban family)' : ''}.</div>`).join('')}</div>`
     const usEx = exodiaClusters(DS[mySide].picks.filter(Boolean), e)
-    if (usEx.length) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:var(--green)">🃏 We Exodia them</div>${usEx.map(x => `<div class="wc-item">Our ${x.label.replace(/ vs /, ' into their ')} — lean the game plan on it.</div>`).join('')}</div>`
+    if (usEx.length) html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:var(--green)">🃏 We Exodia them</div>${usEx.map(x => `<div class="wc-item">Our ${x.label.replace(/ vs an? /, ' into their ').replace(/ vs /, ' into their ')} — lean the game plan on it.</div>`).join('')}</div>`
     // TEMPO AXIS (concepts spec): roam / cross-map / waveclear tools = proactive windows.
     // High tempo → force plays between objectives; low tempo → draft scaling, play reactive.
     if (p.n >= 3) {
@@ -7612,7 +7612,7 @@ function renderComp() {
       html += `<div class="wc-block ${usCls}"><div class="wc-lbl" style="color:#E87A65">⚠ Countered carries</div>${
         cc.map(x => `<div class="wc-item">${CHAMPS[x.champ].name} is countered by their ${CHAMPS[x.by].name} — peel it, swap, or counter back.</div>`).join('')}</div>`
     }
-    document.getElementById('comp-warnings').innerHTML = html ||
+    document.getElementById('comp-warnings').innerHTML = (html && simplifyCompPanel(html)) ||
       '<div class="empty-msg">Pick champions to see your comp plan build live.</div>'
   } else {
     // Solo: just flag the enemy comp identity to inform your pick
@@ -7622,6 +7622,46 @@ function renderComp() {
   }
 }
 
+// SIMPLER RIGHT PANEL (Adam 2026-12-23: "valuable but a lot to read"). Every analysis block is still
+// computed; this folds them into three short blocks: GAME PLAN, WATCH OUT (max 4 lines), EDGES (max 3).
+// Each line = the block's label + the first clause of its first line. Full text on hover.
+function simplifyCompPanel(html) {
+  const tpl = document.createElement('div'); tpl.innerHTML = html
+  const blocks = [...tpl.querySelectorAll(':scope > .wc-block')]
+  if (!blocks.length) return html
+  const clean = t => String(t || '').replace(/\s+/g, ' ').trim()
+  const lbl = b => clean((b.querySelector('.wc-lbl') || {}).textContent).replace(/^[^\p{L}\d]+/u, '')
+  const items = b => [...b.querySelectorAll('.wc-item')].map(i => clean(i.textContent)).filter(Boolean)
+  const plan = [], warn = [], edge = [], keep = []
+  for (const b of blocks) {
+    const L = lbl(b), I = items(b), low = L.toLowerCase()
+    if (/^your comp plan/.test(low)) { plan.push(...I.map(x => x.replace(/^Win by: /, '🎯 ').replace(/ · you're \d+-\d+ on it$/, ''))); continue }
+    if (/^style matchup/.test(low)) {
+      for (const x of I) {
+        if (/ vs .* — (FAVORABLE|UNFAVORABLE|EVEN)/.test(x)) plan.unshift('⚔ ' + x)
+        else if (/^They want:/.test(x)) plan.push(x)
+        else if (/^⚠/.test(x)) warn.push({ l: 'Their disengage', t: x.replace(/^⚠\s*/, '') })
+        else if (/^⏳/.test(x)) plan.push(x)
+      }
+      continue
+    }
+    if (/^enemy shaping up/.test(low)) continue
+    if (/^your best in/.test(low)) { keep.push(b.outerHTML); continue }
+    if (/roster note|reliability|win cons|tempo comp|^enemy comp$/.test(low)) continue
+    const color = ((b.querySelector('.wc-lbl') || {}).getAttribute && b.querySelector('.wc-lbl').getAttribute('style')) || ''
+    const good = /green/.test(color) || /we exodia|good game|item-value/.test(low)
+    const line = { l: L.replace(/^⚠\s*/, ''), t: shortLine(I[0] || ''), full: I.join(' ') }
+    if (/^roster struggles/.test(low)) { line.l = 'You keep losing to'; line.t = (I[0] || '').replace(/ \(\d+-\d+\)/g, '') }
+    const sk = (I[0] || '').match(/Enemy is (\d+)% (AP|AD)/); if (sk) { line.l = 'Enemy ' + sk[1] + '% ' + sk[2]; line.t = 'stack ' + (sk[2] === 'AP' ? 'magic resist' : 'armor') + ' (tank/items)' }
+    ;(good ? edge : warn).push(line)
+  }
+  const li = x => `<div class="wc-item" title="${esc(x.full || x.t)}"><b>${esc(x.l)}</b>${x.t ? ': ' + esc(x.t) : ''}</div>`
+  let out = keep.join('')
+  if (plan.length) out += `<div class="wc-block b"><div class="wc-lbl">Game plan</div>${plan.slice(0, 6).map(x => `<div class="wc-item">${esc(x)}</div>`).join('')}</div>`
+  if (warn.length) out += `<div class="wc-block r"><div class="wc-lbl" style="color:#E87A65">⚠ Watch out</div>${warn.slice(0, 4).map(li).join('')}</div>`
+  if (edge.length) out += `<div class="wc-block b"><div class="wc-lbl" style="color:var(--green)">✓ Your edges</div>${edge.slice(0, 3).map(li).join('')}</div>`
+  return out || html
+}
 function compBlock(side) {
   const p = teamProfile(side)
   const lc = side === 'blue' ? 'b' : 'r'
