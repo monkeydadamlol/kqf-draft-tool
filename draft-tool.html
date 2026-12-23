@@ -1897,7 +1897,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.sidebars'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.whychips'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6469,10 +6469,11 @@ function renderTeam(side) {
 // SHORT CARD CHIPS (Adam 2026-12-23: "a lot of words for no reason"). The full reason stays as the
 // card's hover tooltip; the card shows only the few facts that decide the pick, each one short.
 const _CHIP_RULES = [
-  [/^(.+?) has a (\d+)-(\d+) \((\d+)%\) record on it in our roster games/, m => [m[1].split(' ')[0] + ' ' + m[2] + '-' + m[3] + ' on it', +m[4] >= 55 ? 'g' : +m[4] < 45 ? 'b' : 'i', 9]],
-  [/^(.+?) has (\d+) games at (\d+)% WR on it/, m => [m[1].split(' ')[0] + ' ' + m[2] + 'g · ' + m[3] + '%', +m[3] >= 55 ? 'g' : +m[3] < 45 ? 'b' : 'i', 8]],
-  [/Strong on patch [\d.]+ \(([\d.]+)%/, m => ['Patch ' + m[1] + '%', 'g', 6]],
-  [/Weak on patch [\d.]+ \(([\d.]+)%/, m => ['Weak patch ' + m[1] + '%', 'b', 7]],
+  // Adam 2026-12-23: picks already come from comfort champs, so no record / win-rate chips here:
+  // the chips say WHY the champ fits THIS draft. (Records stay in the hover text.)
+  [/Lane: (?:<b>)?([\d.]+)%(?:<\/b>)? vs (.+?) \(/, m => [(+m[1] >= 51.5 ? 'Wins lane vs ' : +m[1] < 48.5 ? 'Loses lane vs ' : 'Even lane vs ') + m[2], +m[1] >= 51.5 ? 'g' : +m[1] < 48.5 ? 'b' : 'i', 10]],
+  [/Your solo record vs (.+?) on .+?: (\d+)-(\d+)/, m => ['You ' + m[2] + '-' + m[3] + ' vs ' + m[1], +m[2] >= +m[3] ? 'g' : 'b', 9]],
+  [/^(.+?) has a \d+-\d+ \(\d+%\) record on it in our roster games|^(.+?) has \d+ games at \d+% WR on it|Strong on patch|Weak on patch|Your saved drafts show/, () => null],
   [/Beats (.+?) in the \w+ matchup/, m => ['Beats ' + m[1], 'g', 10]],
   [/Loses the \w+ matchup to (.+?) —/, m => ['Loses to ' + m[1], 'b', 10]],
   [/Loses lane \((-?\d+g) @(\d+)\)( but scales)?/, m => ['Lane ' + m[1] + ' @' + m[2] + (m[3] ? ', scales' : ''), m[3] ? 'i' : 'b', 5]],
@@ -6498,7 +6499,7 @@ const _CHIP_RULES = [
   [/^Risky bot/, () => ['Risky bot 2v2', 'b', 6]],
   [/^(.+?) can play it if needed/, m => [m[1].split(' ')[0] + ' can play', 'i', 2]],
   [/Your best blind pick/, () => ['Best blind', 'g', 6]],
-  [/One of your best right now|One of your easiest tops/, () => ['Comfort', 'g', 5]],
+  [/One of your best right now|One of your easiest tops/, () => null],
   [/support is an enchanter/, () => ['Fits enchanter', 'g', 7]],
   [/support engages/, () => ['Fits engage sup', 'g', 7]],
   [/support is a mage/, () => ['Fits mage sup', 'g', 7]],
@@ -6520,12 +6521,18 @@ const _CHIP_RULES = [
   [/Gwen shreds tanks|you deal with tanks well/, () => ['Good vs tanks', 'g', 6]],
   [/Still learning/, () => ['Learning', 'i', 3]],
   [/needs jungle help/, () => null],
+  [/Durable frontline/, () => ['Frontline', 'i', 3]],
+  [/Front-loaded/, () => ['Early power', 'i', 3]],
+  [/Scales into the late game/, () => ['Scales late', 'i', 3]],
+  [/Flexes/, () => ['Flex pick', 'i', 3]],
 ]
 function reasonChips(r) {
   const out = []
   for (const s of String(r || '').split(/(?<=[.!])\s+/)) {
     for (const [re, fn] of _CHIP_RULES) { const m = s.match(re); if (m) { const c = fn(m); if (c && !out.some(o => o[0] === c[0])) out.push(c); break } }
   }
+  // a real matchup vs the actual laner beats the generic gold@14 lane estimate: drop the latter
+  if (out.some(c => /^(Wins|Loses|Even) lane vs|^Beats |^Loses to /.test(c[0]))) for (let i = out.length - 1; i >= 0; i--) if (/^Lane [+-]?\d+g/.test(out[i][0])) out.splice(i, 1)
   const good = out.filter(c => c[1] !== 'b').sort((a, b) => b[2] - a[2]).slice(0, 3)
   const bad = out.filter(c => c[1] === 'b').sort((a, b) => b[2] - a[2]).slice(0, 2)
   return bad.concat(good)
@@ -6799,13 +6806,13 @@ function renderSuggestions() {
     const scoreColor = v ? v.color : (s.score>=78?'var(--green)':s.score>=60?'var(--gold)':'var(--gray)')
     const badge = s.best ? `<span class="best-badge">BEST</span>` : ''
     const verdictTag = (!isBan && v) ? `<span class="verdict-tag" style="color:${v.color};border-color:${v.color}55">${v.label}</span>` : ''
-    html+=`<div class="sug-item ${isBan?'ban':'pick'}${s.best?' best':''}" onclick="selectChamp(${s.id},event,${s.role?`'${s.role}'`:'undefined'})" title="${esc(isBan ? 'Click to add ' + c.name : (s.reason || ('Click to add ' + c.name)))}">
+    html+=`<div class="sug-item ${isBan?'ban':'pick'}${s.best?' best':''}" onclick="selectChamp(${s.id},event,${s.role?`'${s.role}'`:'undefined'})" title="${esc(isBan ? 'Click to add ' + c.name : ((s.sub ? s.sub + '. ' : '') + String(s.reason || ('Click to add ' + c.name)).replace(/<[^>]+>/g, '')))}">
       <div class="sug-top">
         <span class="sug-num">${i+1}</span>
         <div class="sug-img"><img src="${c.img}" alt="${c.name}"/></div>
         <div class="sug-info">
           <div class="sug-name">${esc(c.name)}${badge}${verdictTag}${(!isBan && s.safety) ? `<span class="verdict-tag" style="color:${s.safety.c};border-color:${s.safety.c}55">${s.safety.t}</span>` : ''}</div>
-          <div class="sug-sub ${isBan?'r':''}">${esc(s.sub||'')}</div>
+          <div class="sug-sub ${isBan?'r':''}">${esc(!isBan && /of your games/.test(s.sub || '') ? (s.role ? (ROLE_LABELS[s.role] || s.role).toUpperCase() : '') : (s.sub||''))}</div>
         </div>
         <span class="sug-score" style="color:${scoreColor}">${s.score}</span>
       </div>
