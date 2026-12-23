@@ -442,6 +442,7 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes glow-b{from{box-shadow:0 0 0 2px #0BC4E355}to{box-shadow:0 0 0 3px var(--blue)}}
 @keyframes glow-r{from{box-shadow:0 0 0 2px #C84B3155}to{box-shadow:0 0 0 3px var(--red)}}
+.champ-tile{position:relative}.champ-tile-wr{position:absolute;right:2px;bottom:14px;font-size:9px;font-weight:700;background:rgba(0,0,0,.75);padding:0 3px;border-radius:3px;line-height:13px;pointer-events:none}
 </style>
 </head>
 <body>
@@ -1897,7 +1898,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.banrec'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.lanefit'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2148,12 +2149,7 @@ function applyLiveDraft(s) {
       // companion sends are just pick order — meaningless (e.g. Garen landing "adc"). Slot each
       // enemy champ by the role it actually plays instead: manual fix map first, then meta
       // primary role; collisions/unknowns fill whatever slots remain, in pick order.
-      const fix = enemyRoleFix(), left = []
-      for (const p of rest) {
-        const idx = ALL_ROLES.indexOf(fix[p.championId] || primaryRole(p.championId))
-        if (idx >= 0 && !DS[side].picks[idx]) DS[side].picks[idx] = p.championId; else left.push(p.championId)
-      }
-      for (const cid of left) { const i = DS[side].picks.findIndex(x => !x); if (i >= 0) DS[side].picks[i] = cid }
+      placeEnemyByLane(side, rest, enemyRoleFix())
       continue
     }
     let seq = 0
@@ -3633,6 +3629,39 @@ const ENEMY_ROLE_FIX_NAMES = {
   mid: ['Trundle', 'Akali', 'Ryze', 'Locke', 'Fizz', 'Lux', 'Vladimir'],
   adc: ['Kalista', 'Ezreal', 'Aphelios', 'Miss Fortune', 'Caitlyn', 'Yasuo'],   // Yasuo back to adc — both confirmed games (flex + 7/3 scrim) were bot; Malzahar was mid that game (per-game verified covers it)
   support: ['Bard', 'Karma', 'Yuumi', 'Lulu', 'Alistar', 'Mel', 'Leona', 'Tahm Kench'],
+}
+// ENEMY LANE PLACEMENT (Adam 2026-12-23: "where the champ is laning, that's where it gets plugged in").
+// 1) A role the client actually reveals (Riot is adding a role reveal before load-in) is trusted
+//    when it's plausible for that champ (op.gg role rate >= 3%; rejects pick-order junk like Garen adc).
+// 2) Otherwise the BEST joint assignment of all enemy champs to the open lanes by op.gg role rate
+//    (manual fix map counts as certain), so two mid-capable champs split mid/top correctly
+//    instead of the second one landing in whatever slot is left.
+function laneFit(cid, role, fix) {
+  if (fix && fix[cid] === role) return 1
+  const st = champStats(cid)
+  if (st && st[role]) return Math.max(0.001, st[role].roleRate || 0)
+  return champRoles(cid).has(role) ? (primaryRole(cid) === role ? 0.6 : 0.2) : 0.001
+}
+function placeEnemyByLane(side, rest, fix) {
+  const todo = []
+  // trust revealed roles only when EVERY one is plausible (pick-order junk always has a misfit)
+  const given = rest.filter(p => p.role && ALL_ROLES.includes(p.role))
+  const trust = given.length >= 2 && new Set(given.map(p => p.role)).size === given.length && given.every(p => laneFit(p.championId, p.role, fix) >= 0.1)
+  for (const p of rest) {
+    const r = trust && p.role && ALL_ROLES.includes(p.role) ? p.role : null, i = r ? ALL_ROLES.indexOf(r) : -1
+    if (r && !DS[side].picks[i]) DS[side].picks[i] = p.championId
+    else todo.push(p.championId)
+  }
+  const open = ALL_ROLES.map((r, i) => i).filter(i => !DS[side].picks[i])
+  if (!todo.length || !open.length) return
+  let best = null, bestS = -Infinity
+  const go = (k, usedSlots, acc, s) => {
+    if (k === todo.length) { if (s > bestS) { bestS = s; best = acc.slice() } return }
+    for (const i of open) if (!usedSlots.has(i)) { usedSlots.add(i); acc.push(i); go(k + 1, usedSlots, acc, s + Math.log(laneFit(todo[k], ALL_ROLES[i], fix))); acc.pop(); usedSlots.delete(i) }
+    if (todo.length > open.length) { acc.push(-1); go(k + 1, usedSlots, acc, s - 10); acc.pop() }
+  }
+  go(0, new Set(), [], 0)
+  if (best) best.forEach((i, k) => { if (i >= 0) DS[side].picks[i] = todo[k] })
 }
 function enemyRoleFix() {
   const m = {}
@@ -5395,7 +5424,7 @@ var _sugMemo = null
 function getSuggestions() {
   const key = JSON.stringify([mainTab, mySide, soloSide, DS.step, DS.blue, DS.red, typeof soloRole !== 'undefined' ? soloRole : '', typeof _liveQueueId !== 'undefined' ? _liveQueueId : '', typeof _liveOnClock !== 'undefined' ? _liveOnClock : null])
   if (_sugMemo && _sugMemo.key === key) return _sugMemo.val
-  const val = computeSuggestions()
+  const val = boostBansByRecord(computeSuggestions())
   _sugMemo = { key, val }
   setTimeout(() => { _sugMemo = null }, 0)
   return val
@@ -6643,20 +6672,37 @@ function sitChipsFor(s) {
 // Ban-card record (Adam 2026-12-23: no "roster struggles" block; put it on the bans instead).
 // Team tabs: the team's record vs this champ. Solo/Norms: Adam's record vs it. Losing records only.
 let _brCache = null, _brAt = 0, _brTab = ''
-function banRecordChip(id) {
-  try {
-    if (!_brCache || Date.now() - _brAt > 30000 || _brTab !== mainTab) {
-      _brCache = {}; _brAt = Date.now(); _brTab = mainTab
-      if (mainTab === 'ranked5' || mainTab === 'flex') {
-        for (const c of strugglesAgainst().champs) _brCache[NAME_ID[c.name]] = [c.w, c.l, 'We’re']
-      } else {
-        for (const g of sitIndex()) if (g.picks.monkeydadam) for (const e of g.enemy) { const r = _brCache[e] = _brCache[e] || [0, 0, 'You’re']; r[g.win ? 0 : 1]++ }
-        for (const k of Object.keys(_brCache)) { const r = _brCache[k]; if (r[0] + r[1] < 2 || r[1] <= r[0]) delete _brCache[k] }
-      }
+function banRecords() {
+  if (!_brCache || Date.now() - _brAt > 30000 || _brTab !== mainTab) {
+    _brCache = {}; _brAt = Date.now(); _brTab = mainTab
+    if (mainTab === 'ranked5' || mainTab === 'flex') {
+      for (const c of strugglesAgainst().champs) if (NAME_ID[c.name]) _brCache[NAME_ID[c.name]] = [c.w, c.l, 'We’re']
+    } else {
+      for (const g of sitIndex()) if (g.picks.monkeydadam) for (const e of g.enemy) { const r = _brCache[e] = _brCache[e] || [0, 0, 'You’re']; r[g.win ? 0 : 1]++ }
+      for (const k of Object.keys(_brCache)) { const r = _brCache[k]; if (r[0] + r[1] < 2 || r[1] <= r[0]) delete _brCache[k] }
     }
-    const r = _brCache[id]; if (!r) return ''
-    return `<div class="sug-chips"><span class="sc-b">✗ ${r[2]} ${r[0]}-${r[1]} vs it</span></div>`
-  } catch { return '' }
+  }
+  return _brCache
+}
+// Adam 2026-12-23 ("yes"): a champ you keep losing to climbs the ban list. Bump = how lopsided
+// the record is (0-5 → +20); a champ with a bad 3+ game record joins the list even if the meta
+// model didn't rank it.
+function boostBansByRecord(val) {
+  try {
+    if (!val || !Array.isArray(val.bans)) return val
+    const recs = banRecords(), used = new Set(getUsedIds()), have = new Set(val.bans.map(b => b.id))
+    for (const b of val.bans) { const r = recs[b.id]; if (r) b.score += Math.min(25, (r[1] - r[0]) * 5) }
+    for (const [k, r] of Object.entries(recs)) {
+      const id = +k; if (have.has(id) || used.has(id) || !CHAMPS[id] || r[0] + r[1] < 3 || r[1] - r[0] < 2) continue
+      val.bans.push({ id, score: 50 + Math.min(25, (r[1] - r[0]) * 5), sub: 'your record vs it', reason: `Ban: your record vs it · ${r[2]} ${r[0]}-${r[1]} against ${CHAMPS[id].name}.` })
+    }
+    val.bans.sort((a, b) => b.score - a.score)
+  } catch (e) { console.warn('ban boost', e) }
+  return val
+}
+function banRecordChip(id) {
+  try { const r = banRecords()[id]; if (!r) return ''
+    return `<div class="sug-chips"><span class="sc-b">✗ ${r[2]} ${r[0]}-${r[1]} vs it</span></div>` } catch { return '' }
 }
 function chipsHtml(r, sub, s) {
   // the card sub-line already shows "X% over N of your games": don't repeat it as a chip
@@ -7922,7 +7968,12 @@ function filterGrid() {
     return true
   })
 
+  // Sorted by op.gg win rate in the filtered role (or the champ's main role); WR in the corner.
+  const gridRole = c => roleMap[roleFilter] || primaryRole(c.id)
+  const gridWr = c => { const st = champStats(c.id), r = st && st[gridRole(c)]; return r && r.wr != null && (r.roleRate || 0) >= 0.1 && (r.pr || 0) >= 0.5 ? r.wr : null }
+  visible.sort((a, b) => (gridWr(b) ?? -1) - (gridWr(a) ?? -1))
   document.getElementById('champ-grid').innerHTML = visible.map(c=>{
+    const wr = gridWr(c), wrHtml = wr != null ? `<div class="champ-tile-wr" style="color:${wr >= 51.5 ? 'var(--green)' : wr <= 48.5 ? '#E87A65' : 'var(--gold)'}">${wr.toFixed(1)}</div>` : ''
     const isUsed = used.has(c.id)
     let cls = 'champ-tile'+(isUsed?' used':'')
     if (!isUsed && sugPicks.has(c.id) && sugTab==='picks'){
@@ -7931,7 +7982,7 @@ function filterGrid() {
     if (!isUsed && sugBans.has(c.id) && sugTab==='bans') cls+=' suggest-ban'
     return `<div class="${cls}" onclick="selectChamp(${c.id},event)" title="${c.name}">
       <img src="${c.img}" alt="${c.name}" loading="lazy" onerror="this.style.display='none'"/>
-      <div class="champ-tile-name">${c.name}</div>
+      <div class="champ-tile-name">${c.name}</div>${wrHtml}
     </div>`
   }).join('')
 }
