@@ -619,7 +619,7 @@ const PLAYER_PREFS = {
                             playable: ['Ziggs', 'Sivir', 'Xayah', 'Ezreal', "Kai'Sa", 'Lucian', 'Yunara'] },
                      mid: { strong: ['Ryze', 'Ziggs'],
                             playable: ['Yone', 'Sylas', 'Tristana', 'Malphite', 'Ekko', 'Syndra', 'Annie', 'Swain', 'Fizz', 'Mel', 'Graves', 'Azir'] },
-                     top: { playable: ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion', 'Yorick', 'Gwen', 'Volibear', 'Graves', 'Warwick', 'Trundle', 'Vayne'] },   // 2026-12-22: Ornn/Nasus/Renekton/Morde dropped
+                     top: { playable: ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion'] },   // 2026-12-22: Ornn/Nasus/Renekton/Morde dropped
                      exclude: ['Aphelios', 'Zed', 'Aurelion Sol', 'Aurora', 'Zeri', 'Nilah'],   // op.gg shows old games he doesn't actually play
                      style: 'flex ADC — comfortable on most; flexes mid (Ryze/Ziggs) when LP subs' },
   yoitssam:        { signature: ['Thresh'], strong: ['Braum', 'Rell', 'Leona'], playable: ['Rakan'], exclude: ["Vel'Koz"], style: 'engage / catch supports' },
@@ -1885,7 +1885,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-22.pools'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.smallpool'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6015,8 +6015,8 @@ function soloBoardHtml() {
 const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs']   // 2026-12-22: Ashe dropped
 // TOP (secondary role): Mundo, Ryze and Malphite are his easiest/best; the rest he plays by what fits the draft
 // and the enemy top, so the lane matchup carries extra weight here.
-const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion', 'Yorick', 'Gwen', 'Volibear']   // 2026-12-22: Ornn, Nasus, Renekton, Mordekaiser dropped
-const TOP_LEARNING = new Set(['Gwen', 'Volibear'])   // still learning: suggested when the draft fits, flagged
+const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion']   // 2026-12-23: small pool on purpose (dropped Ornn, Nasus, Renekton, Mordekaiser, Yorick, Gwen, Volibear)
+const TOP_LEARNING = new Set([])   // still learning: suggested when the draft fits, flagged
 const SOLO_POOLS = { adc: ADC_POOL, top: TOP_POOL }
 function inDeclaredPool(name) { return isAdamish() && (SOLO_POOLS[soloRole] || []).includes(name) }
 const TOP_TANKS = new Set(['Dr. Mundo', "K'Sante", 'Malphite', 'Ornn', 'Sion', 'Volibear'])
