@@ -535,10 +535,13 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
         <option value="adc" selected>ADC</option>
         <option value="support">Support</option>
       </select>
+      <span id="solo-role-src" class="solo-hint" style="margin-left:2px"></span>
+      <span id="solo-add-ctl" style="display:contents">
       <span class="solo-lbl" style="margin-left:6px">ADDING TO</span>
       <button class="solo-side-btn b" id="ssb-blue" onclick="setSoloSide('blue')">Your Team</button>
       <button class="solo-side-btn r active" id="ssb-red" onclick="setSoloSide('red')">Enemy</button>
       <span class="solo-hint">Pick a side, then click champions as they're drafted. Suggestions re-rank live after every pick. Click ✕ on a pick to remove it.</span>
+      </span>
     </div>
     <div class="teams-row">
       <div class="team-col" id="blue-col"></div>
@@ -1740,6 +1743,7 @@ let soloRole = 'adc'        // the role that player is on this game
 // change with localStorage.setItem('kqf_bracket','diamond'); default emerald.
 const ADAM_BRACKET = (localStorage.getItem('kqf_bracket') || 'emerald').toLowerCase()
 const BRACKET_TIER = ({ iron: 0, bronze: 0, silver: 1, gold: 1, platinum: 2, emerald: 2, diamond: 3, master: 3, grandmaster: 4, challenger: 4 })[ADAM_BRACKET] ?? 2
+let _liveRoleSrc = null     // 'client' | 'none' (client sent no role) | 'manual': Adam's role source on adamish tabs
 let _liveQueueId = null     // queueId of the live champ select (set by applyLiveDraft)
 let _liveNoDraft = false    // live queue has no strategic draft (ARAM/Arena/URF): no bans shown, slots fit the real team
 let _liveTeamSize = 0       // our team's actual size in that live lobby (Arena isn't 5)
@@ -1898,7 +1902,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.night'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-23.fill'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2105,7 +2109,10 @@ function applyLiveDraft(s) {
   _liveNoDraft = ARAMISH_QUEUES.has(_liveQueueId)       // ARAM/Arena/URF: no bans, team isn't 5
   const ourEntries = ((s.teams && s.teams[mySide]) || {}).picks || []
   _liveTeamSize = _liveNoDraft ? Math.max(1, Math.min(5, ourEntries.length)) : 0
-  if (isAdamish() && s.myRole && ALL_ROLES.includes(s.myRole)) soloRole = s.myRole   // Adam's live role drives his suggestions
+  if (isAdamish()) {   // Adam's live role drives his suggestions; the role bar shows where it came from
+    if (s.myRole && ALL_ROLES.includes(s.myRole)) { soloRole = s.myRole; _liveRoleSrc = 'client' }
+    else if (_liveRoleSrc !== 'manual') _liveRoleSrc = 'none'
+  }
   syncLobbyRoster(s)                                    // full flex/ranked5 lobby → auto-swap who's active + their roles
   applyRosterToTeam()                                   // place our roster names/roles on OUR (now correct) side
   const _kl = isAdamish() ? knownInLobby(s) : new Map()
@@ -2171,7 +2178,7 @@ function applyLiveDraft(s) {
   DS.step = Math.min(filled, getActiveDraftOrder().length)
   // SPEED: the client is polled every 1.5 s. Only redraw when the board / lobby actually changed —
   // redrawing an unchanged board re-ran the whole suggestion engine and froze the page.
-  const liveSig = JSON.stringify([mainTab, mySide, DS.step, DS.blue, DS.red, soloRole, _liveQueueId, roster, [..._lobbyKnown], _liveOnClock])
+  const liveSig = JSON.stringify([mainTab, mySide, DS.step, DS.blue, DS.red, soloRole, _liveRoleSrc, _liveQueueId, roster, [..._lobbyKnown], _liveOnClock])
   if (liveSig === _liveRenderSig) return
   render(); filterGrid()
   _liveRenderSig = liveSig        // set AFTER render: render() clears it, so any other redraw (reset, tab switch) forces the next poll to redraw
@@ -3124,7 +3131,8 @@ function switchMainTab(tab) {
   // Solo: personal pick helper — no bans, no roster, both teams shown so you
   // can log allies and enemies as the draft goes.
   const soloBar = document.getElementById('solo-bar')
-  if (soloBar) soloBar.classList.toggle('hidden', tab !== 'solo')
+  if (soloBar) soloBar.classList.toggle('hidden', !(tab === 'solo' || tab === 'adam' || tab === 'soloq'))   // adamish tabs: role picker only
+  const addCtl = document.getElementById('solo-add-ctl'); if (addCtl) addCtl.style.display = tab === 'solo' ? 'contents' : 'none'
   // Suggestions follow the draft phase automatically — no manual Picks/Bans tabs.
   document.getElementById('sug-tabs').classList.add('hidden')
 
@@ -3173,6 +3181,7 @@ window.setMySide = setMySide
 
 function setSoloRole(role) {
   soloRole = role
+  if (isAdamish()) _liveRoleSrc = 'manual'
   render()
 }
 window.setSoloRole = setSoloRole
@@ -4683,7 +4692,7 @@ function generatePickReason(champ, player, entry, allyPicks, enemyPicks, histOk,
   const sig = entry && entry.prefTier === 'signature' ? ' Signature pick.' : ''
   if (player && entry && entry.source === 'roster' && entry.rosterGames >= 2) {
     lines.push(`${pname} ${verb} a ${entry.rosterW}-${entry.rosterGames - entry.rosterW} (${entry.rosterWR}%) record on it in our roster games.${sig}`)
-  } else if (player && entry && entry.games >= 4) {
+  } else if (player && entry && entry.games >= 4 && !isAdamish()) {   // Adam 12/23: no total records on his cards
     let form = ''
     if (entry.recentGames >= 3) form = ` (recent ${entry.recentGames}g ${entry.recentWR}%)`
     lines.push(`${pname} ${verb} ${entry.games} games at ${entry.winRate}% WR on it${form}.${sig}`)
@@ -6108,6 +6117,65 @@ function autofillPicks(used, laner, have) {
   }
   return out.sort((a, b) => b.score - a.score).slice(0, 4)
 }
+// FILL PICKS (Adam 2026-12-23): when norms put him off ADC/top, randoms still matter: what the
+// team is missing and what the enemy locked decide the pick, plus how simple it is to play cold.
+function fillPicks(allyPicks, enemyPicks, used, laner, pool) {
+  const role = soloRole, out = []
+  const gamesOn = id => ((pool || []).find(e => e.championId === id) || {}).games || 0
+  const allies = allyPicks.map(id => CHAMPS[id]).filter(Boolean)
+  const dm = allies.map(c => dmgType(c))
+  const adN = dm.filter(d => d === 'AD').length, apN = dm.filter(d => d === 'AP').length
+  const allyFront = allyPicks.filter(id => tankiness(id) >= 0.6).length
+  const hasEngage = teamHas(allyPicks, ENGAGE), hasPeel = teamHas(allyPicks, PEEL)
+  const hyper = allies.find(c => SCALING.has(c.id) && c.tags.includes('Marksman'))
+  const allyAdc = champInRole(mySide, 'adc')
+  const etp = enemyPicks.length >= 3 ? threatProfileOf(profileOfIds(enemyPicks)) : null
+  const eAD = enemyPicks.filter(id => CHAMPS[id] && dmgType(CHAMPS[id]) === 'AD').length
+  for (const c of CHAMP_LIST) {
+    if (used.has(c.id)) continue
+    const d = (champStats(c.id) || {})[role]
+    if (!d || (d.roleRate || 0) < 0.1 || (d.pr || 0) < 0.4) continue
+    const g = gamesOn(c.id), cc = conceptOf(c.id)
+    const hard = cc && cc.executionCost === 'high', easy = cc && cc.executionCost === 'low'
+    if (hard && g < 8) continue                                   // no mechanics-heavy champs cold on a fill role
+    const m = metaForRole(c.id, role), bs = blindSafety(c.id, role)
+    const lw = laner ? oppWinRate(c.name, CHAMPS[laner].name) : null
+    const lane = lw != null ? Math.max(0, Math.min(1, (lw - 44) / 12)) : bs.score
+    const need = compNeed(c, allyPicks)
+    const syn = synergyNames(c.id, allyPicks)
+    const cBy = counteredByNames(c.id, enemyPicks, role)
+    const why = []
+    let adj = 0
+    const tank = tankiness(c.id) >= 0.6 && (c.tags.includes('Tank') || tankiness(c.id) >= 0.75), dt = dmgType(c)
+    if (allyPicks.length >= 2 && allyFront === 0 && tank) { adj += 0.06; why.push('Your team has no frontline yet: you be the tank.') }
+    if (adN >= 2 && apN === 0 && dt === 'AP') { adj += 0.06; why.push('Your team is all AD: this gives magic damage.') }
+    else if (apN >= 2 && adN === 0 && dt === 'AD') { adj += 0.06; why.push('Your team is all AP: this gives physical damage.') }
+    if (allyPicks.length >= 2 && !hasEngage && ENGAGE.has(c.id)) { adj += 0.05; why.push('Nobody starts fights yet: this is your engage.') }
+    if (hyper && !hasPeel && PEEL.has(c.id)) { adj += 0.05; why.push(`Peels for your ${hyper.name}.`) }
+    if (role === 'support' && allyAdc && syn.includes(CHAMPS[allyAdc]?.name)) { adj += 0.04; why.push(`Strong duo with your ${CHAMPS[allyAdc].name}.`) }
+    else if (syn.length) why.push(`Works with your ${syn.slice(0, 2).join(' and ')}.`)
+    const lnW = role === 'jungle' ? 'the jungle matchup' : 'lane'
+    if (lw != null && lw >= 51.5) why.push(`Wins ${lnW} vs ${CHAMPS[laner].name} (${lw.toFixed(1)}%).`)
+    else if (lw != null && lw <= 48) { adj -= 0.04; why.push(`Loses ${lnW} vs ${CHAMPS[laner].name} (${lw.toFixed(1)}%): play safe.`) }
+    else if (!laner && bs.score >= 0.6) why.push('Safe to blind: few hard counters.')
+    if (etp === 'high' && answersHighThreat(c.id, role)) { adj += 0.03; why.push('Holds up into their dive.') }
+    if (eAD >= 3 && tank) { adj += 0.03; why.push('Their team is mostly AD: stack armor and shut them down.') }
+    if (easy) { adj += 0.03; why.push('Simple to play off-role.') }
+    if (g >= 5) why.push("You've played it before.")
+    const fam = Math.min(1, g / 12)
+    const score = m.score * 0.22 + lane * 0.22 + need * 0.22 + Math.min(1, syn.length * 0.5) * 0.06 + fam * 0.14 + bs.score * 0.06 + adj
+      - Math.min(0.15, cBy.length * 0.08)
+    let reason = why.length ? '🎯 ' + why.slice(0, 3).join(' ') : 'Strong this patch and simple enough to play off-role.'
+    if (cc && cc.winsBy) reason += ' 📖 ' + cc.winsBy
+    out.push({ id: c.id, score: Math.max(0, Math.round(score * 100)), inRole: true, reason, sub: g >= 5 ? 'fill · you know it' : 'fill pick',
+      safety: hard ? { t: '🔒 needs mastery', c: '#E87A65' } : null })
+  }
+  out.sort((a, b) => b.score - a.score)
+  const list = out.slice(0, 8)
+  assignRelativeVerdicts(list)
+  if (list.length) list[0].best = true
+  return list
+}
 // Off-pool ADCs only when they're clearly strong in THIS spot (strong patch + winning the lane).
 function offPoolAdcs(used, laner, x, have, role = 'adc') {
   const out = []
@@ -6279,6 +6347,8 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   const boomIds = new Set()
   if (_coworkStats && _coworkStats.adam) for (const a in _coworkStats.adam) for (const bid of ((_coworkStats.adam[a] || {})._boombust || [])) boomIds.add(+bid)
 
+  // FILL (Adam 12/23): off his ADC/top pools in norms, build the pick around the team comp + enemy champs.
+  if (isAdamish() && !SOLO_POOLS[soloRole]) return { picks: fillPicks(allyPicks, enemyPicks, used, laner, pool), bans: soloBans(pool, used), roles: [soloRole] }
   const adcX = (isAdamish() && SOLO_POOLS[soloRole]) ? adcContext(allyPicks, enemyPicks) : null
   // declared pool champs you haven't played on this account still get considered
   if (adcX) for (const n of SOLO_POOLS[soloRole]) { const id = NAME_ID[n]; if (id && !used.has(id) && !pool.some(e => e.championId === id)) pool.push({ championId: id, games: 0, wins: 0, winRate: 50 }) }
@@ -6434,8 +6504,19 @@ function getAramSuggestions(used) {
 }
 
 // ── Render ────────────────────────────────────────────────────────────────
+function syncRoleBar() {
+  const sel = document.getElementById('solo-role-sel'); if (sel && sel.value !== soloRole) sel.value = soloRole
+  const src = document.getElementById('solo-role-src'); if (!src) return
+  if (!isAdamish()) { src.innerHTML = ''; return }
+  const fill = !SOLO_POOLS[soloRole]
+  const fillTxt = fill ? ' · <b style="color:#8EB7E8">FILL</b>: picks built around your team and their champs' : ''
+  src.innerHTML = _liveRoleSrc === 'client' ? `<span style="color:var(--green)">✓ from your client</span>${fillTxt}`
+    : _liveRoleSrc === 'none' ? `<span style="color:#E87A65">⚠ client didn't send your role: set it here</span>`
+    : _liveRoleSrc === 'manual' ? `set by you${fillTxt}` : (fill ? fillTxt.replace(/^ · /, '') : '')
+}
 function render() {
   _liveRenderSig = ''
+  syncRoleBar()
   renderPhase()
   renderTeam('blue')
   renderTeam('red')
