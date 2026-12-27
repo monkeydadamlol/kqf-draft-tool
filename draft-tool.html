@@ -550,6 +550,13 @@ textarea.hist-notes-in{width:100%;height:48px;background:var(--dark);border:1px 
       </div>
       <div class="team-col" id="red-col"></div>
     </div>
+    <div class="champ-search-row" style="padding-bottom:0;border-bottom:none">
+      <div class="role-filter">
+        <button class="role-btn active" id="gt-all" onclick="setGridTab('all')">All champions</button>
+        <button class="role-btn" id="gt-counters" onclick="setGridTab('counters')" title="Once the enemy laner is known: every champ for the picking role, ranked by win rate into them">⚔ Counters</button>
+      </div>
+      <span id="ctr-ctl" style="display:none;font-size:11px;color:var(--gray-l);align-items:center;gap:6px"></span>
+    </div>
     <div class="champ-search-row">
       <input class="champ-search" id="champ-search" placeholder="Search champion..." oninput="filterGrid()"/>
       <div class="role-filter">
@@ -1902,7 +1909,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-27.adc3'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-27.ctr'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -4454,6 +4461,11 @@ function rosterPairNote(champId, allyPicks) {
 // Roster familiarity (role-scoped). LEANS ON the roster's real games-together
 // (ROSTER_DATA) over solo-queue (op.gg): team games reach confidence faster, get a
 // trust boost, and dominate the win-rate blend. Falls back to op.gg solo-queue.
+// (wins + 10 x average) / (games + 10): a 3-0 can't outrank 30 solid games.
+function shrinkToAvg(wr, games, champId, role) {
+  const d = (champStats(champId) || {})[role], avg = d && d.wr != null ? d.wr : 50
+  return (wr * (games || 0) + avg * 10) / ((games || 0) + 10)
+}
 function bestFamiliarity(champId, role) {
   let result = { score: 0, player: null, entry: null }
   for (const p of roster) {
@@ -4470,12 +4482,13 @@ function bestFamiliarity(champId, role) {
     if (rg && rg.games >= 2) {
       let wr = rg.winRate, games = rg.games
       if (og && og.games) { const rW = rg.games * 3, oW = og.games; wr = (rg.winRate * rW + og.winRate * oW) / (rW + oW); games += og.games }
-      f = Math.min(1, rg.games / 8) * 0.6 + Math.max(0, (wr - 50) / 50) * 0.4 + 0.06  // team data is trusted faster + boosted
+      const wrS = shrinkToAvg(wr, games, champId, role)   // 12/27: small samples pulled toward the champ's average
+      f = Math.min(1, rg.games / 8) * 0.6 + Math.max(0, (wrS - 50) / 50) * 0.4 + 0.06  // team data is trusted faster + boosted
       entry = { championId: champId, games, wins: rg.wins, winRate: Math.round(wr), source: 'roster', rosterGames: rg.games, rosterW: rg.wins, rosterWR: rg.winRate }
     } else if (og) {
       let wr = og.winRate
       if (og.recentGames >= 3) wr = Math.round(og.winRate * 0.5 + og.recentWR * 0.5)
-      f = Math.min(1, og.games / 40) * 0.6 + Math.max(0, (wr - 50) / 50) * 0.4
+      f = Math.min(1, og.games / 40) * 0.6 + Math.max(0, (shrinkToAvg(wr, og.games, champId, role) - 50) / 50) * 0.4
       entry = { ...og, source: 'opgg' }
     }
     // Human intel: a vouched pick gets a familiarity floor + nudge (works even with
@@ -8161,7 +8174,68 @@ function domArch(tc){
 }
 
 // ── Grid ──────────────────────────────────────────────────────────────────
+// ── COUNTERS TAB (12/27): the picking role's champs ranked by win rate into the enemy laner ──
+let gridTab = 'all', _ctrTarget = null, _ctrRole = null
+function setGridTab(t) {
+  gridTab = t
+  document.getElementById('gt-all').classList.toggle('active', t === 'all')
+  document.getElementById('gt-counters').classList.toggle('active', t === 'counters')
+  filterGrid()
+}
+window.setGridTab = setGridTab
+function setCtrTarget(v) { _ctrTarget = v ? +v : null; filterGrid() }
+window.setCtrTarget = setCtrTarget
+function setCtrRole(v) { _ctrRole = v || null; _ctrTarget = null; filterGrid() }
+window.setCtrRole = setCtrRole
+// Whose pick: Adam's role on Norms/Solo; on team tabs the teammate on the clock, else our next pick slot.
+function counterRole() {
+  if (_ctrRole) return _ctrRole
+  if (isAdamish() || mainTab === 'solo') return soloRole
+  const oc = onClockRole(); if (oc) return oc
+  const order = getActiveDraftOrder(), o = order[DS.step]
+  if (o && o.team === mySide && o.type === 'pick' && DS[mySide].roles && DS[mySide].roles[o.slot]) return DS[mySide].roles[o.slot]
+  const me = roster.find(p => p.name === 'monkeydadam' && p.active)
+  return (me && ALL_ROLES.includes(me.role)) ? me.role : 'adc'
+}
+function counterPoolIds(role) {
+  const ids = new Set()
+  if ((isAdamish() || mainTab === 'solo') && SOLO_POOLS[role]) { for (const n of SOLO_POOLS[role]) if (NAME_ID[n]) ids.add(NAME_ID[n]); return ids }   // Adam: his declared pool only
+  const pl = (isAdamish() || mainTab === 'solo') ? roster.find(p => p.name === SOLO_PLAYER) : roster.find(p => p.active && p.role === role)
+  if (pl) { for (const e of (pl.pool || []).slice(0, 10)) ids.add(e.championId); for (const e of (storePool(pl.name, role) || [])) if (e.games >= 2) ids.add(e.championId) }
+  return ids
+}
+function renderCounters() {
+  const ctl = document.getElementById('ctr-ctl'), grid = document.getElementById('champ-grid')
+  const role = counterRole(), es = otherSide(), used = new Set(getUsedIds())
+  const enemies = DS[es].picks.filter(Boolean)
+  if (_ctrTarget && !enemies.includes(_ctrTarget)) _ctrTarget = null
+  const tgt = _ctrTarget || laneOpponent(role, es)
+  const ro = ALL_ROLES.map(r => `<option value="${r}"${r === role ? ' selected' : ''}>${r.toUpperCase()}</option>`).join('')
+  const eo = enemies.map(id => `<option value="${id}"${id === tgt ? ' selected' : ''}>${esc(CHAMPS[id]?.name || '?')}</option>`).join('')
+  ctl.style.display = 'flex'
+  ctl.innerHTML = `For <select class="role-select" onchange="setCtrRole(this.value)">${ro}</select> into ${enemies.length ? `<select class="role-select" onchange="setCtrTarget(this.value)"><option value="">auto</option>${eo}</select>` : '—'}`
+  if (!tgt) { grid.innerHTML = `<div class="empty-msg">Their ${role.toUpperCase()} isn't known yet. Counters show up once the enemy laner locks in (or pick a target above).</div>`; return }
+  const tN = CHAMPS[tgt].name, G = (window.OPGG_DATA && window.OPGG_DATA.counterGames) || {}
+  const pool = counterPoolIds(role), rows = []
+  for (const c of CHAMP_LIST) {
+    if (used.has(c.id) || c.id === tgt) continue
+    const d = (champStats(c.id) || {})[role]; if (!d || (d.roleRate || 0) < 0.1) continue
+    const w = oppWinRate(c.name, tN); if (w == null) continue
+    const n = (G[tN] && G[tN][c.name]) || (G[c.name] && G[c.name][tN]) || 0
+    rows.push({ c, w, n, mine: pool.has(c.id), key: w - (n < 50 ? 2 : 0) })   // tiny samples pushed down
+  }
+  rows.sort((a, b) => b.key - a.key)
+  const col = w => w >= 52 ? 'var(--green)' : w <= 48 ? '#E87A65' : 'var(--gold)'
+  grid.innerHTML = `<div style="grid-column:1/-1;font-size:11px;color:var(--gray-l);padding:2px 4px">${role.toUpperCase()} into <b style="color:var(--gold-l)">${esc(tN)}</b> · win rate vs them (op.gg Emerald+, patch ${PATCH}) · ★ = in the picker's pool</div>` +
+    rows.slice(0, 40).map((r, i) => `<div class="champ-tile" onclick="selectChamp(${r.c.id},event)" title="${esc(r.c.name)}: ${r.w.toFixed(1)}% vs ${esc(tN)} over ${r.n} games">
+      <img src="${r.c.img}" alt="" loading="lazy" onerror="this.style.display='none'"/>
+      <div class="champ-tile-name">${r.mine ? '★ ' : ''}${i + 1}. ${esc(r.c.name)}</div>
+      <div class="champ-tile-wr" style="color:${col(r.w)}">${r.w.toFixed(1)}</div>
+    </div>`).join('')
+}
 function filterGrid() {
+  const _cc = document.getElementById('ctr-ctl'); if (_cc && gridTab !== 'counters') _cc.style.display = 'none'
+  if (gridTab === 'counters') return renderCounters()
   const q = document.getElementById('champ-search').value.toLowerCase()
   const used = new Set(getUsedIds())
   const sug = getSuggestions()
