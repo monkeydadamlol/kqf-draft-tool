@@ -1740,6 +1740,7 @@ let banSideActive = null    // 'blue' | 'red' | null — which side is being fil
 let mySide = 'blue'         // flex/ranked5 — which side KQF is on (blue picks first;
                             // red gets counter-pick / last pick). Drives ally/enemy.
 const otherSide = () => (mySide === 'blue' ? 'red' : 'blue')
+const SHOW_ENEMY_TEAM_TAB = false
 let poolView = 'opgg'       // roster card pool source: 'opgg' (soloq) | 'drafttool' (saved games)
 
 // Solo Queue mode: personal pick helper for one roster member
@@ -1909,7 +1910,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-27.ctr'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-27.ctr2'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -3123,8 +3124,10 @@ function switchMainTab(tab) {
   document.getElementById('pv-picksbans')?.classList.toggle('hidden', adamish)
   document.getElementById('pv-adampicks')?.classList.toggle('hidden', !adamish)
   // Enemy Team only exists where enemy names are visible in champ select: Ranked 5's (incl. Clash).
-  document.getElementById('pv-scout')?.classList.toggle('hidden', tab !== 'ranked5')
-  if (tab !== 'ranked5' && poolView === 'scout') poolView = 'tracker'
+  // 2026-12-27 (Adam): "enemy team tab kinda worthless" in Ranked 5's: hidden there (it only ever showed there).
+  // Scouting data still loads in the background; set SHOW_ENEMY_TEAM_TAB = true to bring the tab back.
+  document.getElementById('pv-scout')?.classList.toggle('hidden', !(SHOW_ENEMY_TEAM_TAB && tab === 'ranked5'))
+  if (!(SHOW_ENEMY_TEAM_TAB && tab === 'ranked5') && poolView === 'scout') poolView = 'tracker'
   if (adamish && (poolView === 'enemy' || poolView === 'picksbans')) poolView = 'tracker'
   if (!adamish && poolView === 'adampicks') poolView = 'opgg'
   const strip = document.getElementById('roster-strip')
@@ -8191,6 +8194,10 @@ window.setCtrRole = setCtrRole
 function counterRole() {
   if (_ctrRole) return _ctrRole
   if (isAdamish() || mainTab === 'solo') return soloRole
+  if (mainTab === 'flex') {   // Adam 12/27: Flex follows HIS pick; only Ranked 5's follows whoever is picking
+    const me = roster.find(p => p.name === 'monkeydadam' && p.active)
+    if (me && ALL_ROLES.includes(me.role)) return me.role
+  }
   const oc = onClockRole(); if (oc) return oc
   const order = getActiveDraftOrder(), o = order[DS.step]
   if (o && o.team === mySide && o.type === 'pick' && DS[mySide].roles && DS[mySide].roles[o.slot]) return DS[mySide].roles[o.slot]
