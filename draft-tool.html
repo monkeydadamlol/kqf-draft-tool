@@ -1902,7 +1902,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-27.vids'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-27.adc3'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6233,8 +6233,8 @@ function topRules(name, x, laneWr) {
     'Dr. Mundo': { good: ['Jayce', 'Malphite', 'Kennen', 'Renekton', 'Pantheon', 'Jax', "Cho'Gath", 'Darius'], bad: ['Gwen', 'Vayne', 'Aatrox', 'Yone'] },
     'Ryze': { good: ['Rumble', 'Teemo'], bad: [] },
   }[name]
-  if (TOP_MU && eTopN && TOP_MU.good.includes(eTopN)) add(0.12, `${name} is a good pick into ${eTopN}.`)
-  if (TOP_MU && eTopN && TOP_MU.bad.includes(eTopN)) add(-0.18, `${eTopN} beats ${name}: pick something else.`)
+  if (TOP_MU && eTopN && TOP_MU.good.includes(eTopN)) add(0.07, `${name} is a good pick into ${eTopN}.`)
+  if (TOP_MU && eTopN && TOP_MU.bad.includes(eTopN)) add(-0.10, `${eTopN} beats ${name}: pick something else.`)
   if (name === "K'Sante" && x.blind) add(0.30, "Your default blind: K'Sante holds most lanes. Ban Garen if you can.")
   if (name === 'Dr. Mundo' && eAP >= 3 && !(TOP_MU && TOP_MU.bad.includes(eTopN))) add(0.10, 'Their team is AP-heavy: Mundo shrugs it off.')
   if (name === 'Ryze' && x.allyN >= 2 && x.allyFront === 0) add(-0.05, 'Your team has no frontline yet: a tank top is safer than Ryze.')
@@ -6292,12 +6292,19 @@ function botLaneType(adcId, supId) {
   if (supportClass(sN) === 'enchanter' && !sc) return 'bully'
   return sc ? 'scaling' : null
 }
-function adcRules(name, x) {
+function adcRules(name, x, laneWr) {
   let adj = 0; const why = []
   const add = (v, t) => { adj += v; if (t) why.push(t) }
   if (ADC_POOL.includes(name)) add(0.04)
   else add(-0.12)   // not in the pool you play — only surfaces via the off-pool rule
-  if (x.blind && (name === 'Miss Fortune' || name === 'Ezreal')) add(0.08, 'Your best blind pick.')
+  if (x.blind && name === 'Miss Fortune') add(0.08, 'Your best blind pick.')
+  // Adam 12/27 (2027 climb): main three lead in Solo/Duo; Xayah only into heavy dive (2+ divers/assassins).
+  if (mainTab === 'soloq' && (name === 'Jinx' || name === 'Miss Fortune' || name === 'Yunara')) add(0.06)
+  if (mainTab === 'soloq' && name === 'Xayah' && x.eDive < 2) add(-0.06)
+  // Ezreal only when his safety matters: weak/roaming support, enemy hooks, or dive. Otherwise he sinks.
+  if (name === 'Ezreal' && !((x.allySup && ROAM_OR_WEAK_EARLY_SUPPORTS.has(x.allySup)) || (x.eSup && HOOK_SUPPORTS.has(x.eSup)) || x.eDive >= 2)) add(-0.12)
+  // 3: the real lane matchup outweighs the video rules below
+  if (laneWr != null) add((laneWr - 50) * 0.012)
   switch (name) {
     case 'Miss Fortune':
       if (x.enemyNames.has('Yasuo')) add(-0.14, 'Yasuo windwall eats your ult and Q.')
@@ -6334,7 +6341,7 @@ function adcRules(name, x) {
   if (x.allySup === 'Nautilus' || x.allySup === 'Leona') if (ADC_POOL.includes(name)) add(0.02)
   // DUO TABLE (lolstats.gg bot-synergy, Platinum+, patch 26.24): your ADC with this support.
   const dw = x.allySup && ADC_DUO_WR[name + '|' + x.allySup]
-  if (dw) { add((dw - 50) * 0.015, dw >= 53 ? `${name} + ${x.allySup} is one of the best duos (${dw}%).` : dw <= 48 ? `${name} + ${x.allySup} is a weak duo (${dw}%).` : '') }
+  if (dw) { add((dw - 50) * 0.008, dw >= 53 ? `${name} + ${x.allySup} is one of the best duos (${dw}%).` : dw <= 48 ? `${name} + ${x.allySup} is a weak duo (${dw}%).` : '') }
   // PICK BY SUPPORT CLASS (2026-12-23, Tonirel/BBC ADC drafting): hover-check the support, then
   // enchanter -> scaling carry, engage -> all-in follow-up, mage/poke -> range + poke.
   const sc = supportClass(x.allySup)
@@ -6436,7 +6443,7 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
       // Holy-trinity ADC defaults + mastery gating (concepts spec §4).
       if (soloRole === 'adc' && ccS && ccS.trinity && !isAdamish()) bracketAdj += 0.06   // Solo Queue tab uses Adam's own pool rules instead
       if (ccS && ccS.executionCost === 'high' && (e ? e.games || 0 : 0) < 8 && !inDeclaredPool(c.name)) bracketAdj -= 0.12
-      if (soloRole === 'adc') { const ar = adcRules(c.name, adcX); bracketAdj += ar.adj; adcWhy = ar.why }
+      if (soloRole === 'adc') { const ar = adcRules(c.name, adcX, laneWr); bracketAdj += ar.adj; adcWhy = ar.why }
       else if (soloRole === 'top' && adcX) { const tr = topRules(c.name, adcX, laneWr); bracketAdj += tr.adj; adcWhy = tr.why }
     }
     let score = soloPure
@@ -6897,6 +6904,35 @@ function logSuggestionSnapshot(order, items, isBan, sug) {
     _suggestLog[DS.step] = { step: DS.step, type: o.type, slot: o.slot, top: (items || []).slice(0, 5).map(x => CHAMPS[x.id]?.name).filter(Boolean) }
   } catch {}
 }
+// ADAM'S PICK LOG (12/27): on Norms / Solo/Duo, remember the tool's #1 pick for his role at the moment
+// he locks, and what he took. The self-check matches it to the saved game's result later.
+// Stored locally (no backfill of old games).
+const ADAM_PICKLOG_KEY = 'kqf_adam_picklog_v1'
+let _adamTopPick = null, _adamPickLogged = false
+function logAdamToolPick(sug) {
+  try {
+    if (!isAdamish() || !_liveQueueId || _liveNoDraft || ARAMISH_QUEUES.has(_liveQueueId)) return
+    const slot = ALL_ROLES.indexOf(soloRole); if (slot < 0) return
+    const mine = DS[mySide].picks[slot]
+    if (!mine) { _adamPickLogged = false; const t = sug && sug.picks && sug.picks[0]; if (t) _adamTopPick = { id: t.id, role: soloRole }; return }
+    if (_adamPickLogged || !_adamTopPick || _adamTopPick.role !== soloRole) return
+    _adamPickLogged = true
+    const log = JSON.parse(localStorage.getItem(ADAM_PICKLOG_KEY) || '[]')
+    log.push({ t: Date.now(), q: _liveQueueId, tab: mainTab, role: soloRole, top: _adamTopPick.id, took: mine })
+    localStorage.setItem(ADAM_PICKLOG_KEY, JSON.stringify(log.slice(-500)))
+  } catch {}
+}
+function adamToolPickStats() {
+  let log = []; try { log = JSON.parse(localStorage.getItem(ADAM_PICKLOG_KEY) || '[]') } catch {}
+  const games = Object.values(ingestGames().adam || {})
+  const rows = []
+  for (const e of log) {
+    const g = games.find(g => g.win != null && Math.abs(Date.parse(g.date || 0) - e.t) < 3 * 3600e3 && Object.values(g.picks || {}).map(Number).includes(+e.took))
+    if (g) rows.push({ took: +e.took === +e.top, win: !!g.win })
+  }
+  const part = f => { const a = rows.filter(f); return { n: a.length, wr: a.length ? Math.round(100 * a.filter(r => r.win).length / a.length) : null } }
+  return { logged: log.length, matched: rows.length, yes: part(r => r.took), no: part(r => !r.took) }
+}
 // The log with what we ACTUALLY took at each logged turn (filled at draft end).
 function finalSuggestLog() {
   return Object.values(_suggestLog).map(e => {
@@ -6991,6 +7027,12 @@ function selfCheckHtml(res) {
   }
   if (res.follow) h += `<div style="margin-top:6px">Following the tool (3+ of our picks from its top 3): <b>${res.follow.hi ?? '—'}%</b> wins (${res.follow.nHi}) vs <b>${res.follow.lo ?? '—'}%</b> (${res.follow.nLo}) when we didn't. <span class="ec-sub">${res.follow.n} games logged so far.</span></div>`
   else h += `<div style="margin-top:6px" class="ec-sub">Follow-rate: no logged games yet. Keep this page open (Flex or Ranked 5's tab) during champ select and each game's suggestions get saved automatically.</div>`
+  const ap = adamToolPickStats()
+  const apTxt = r => r.n ? `<b>${r.wr}%</b> wins (${r.n} game${r.n > 1 ? 's' : ''})` : 'no games yet'
+  h += `<div style="margin-top:8px;font-weight:700">Your own games (Norms / Solo/Duo)</div>`
+  h += ap.matched
+    ? `<div>Took the tool's #1 pick: ${apTxt(ap.yes)} · picked something else: ${apTxt(ap.no)}.${ap.yes.n < 15 || ap.no.n < 15 ? ' <span style="color:var(--gold)">Too early to judge (need about 15 games each).</span>' : ''}</div>`
+    : `<div class="ec-sub">Not enough games yet: ${ap.logged} pick${ap.logged === 1 ? '' : 's'} logged so far. Keep the tool open in champ select and each lock gets recorded.</div>`
   h += `<div class="ec-sub" style="margin-top:8px">Last run ${new Date(res.at).toLocaleString()}. Nothing changes automatically — ask Claude to apply any weight change you agree with.</div>`
   return h
 }
@@ -7027,6 +7069,7 @@ function renderSuggestions() {
   const items = effTab==='bans' ? sug.bans : sug.picks
   const isBan = effTab==='bans'
   logSuggestionSnapshot(order, items, isBan, sug)
+  logAdamToolPick(sug)
   let html = ''
   // Header reflects the current phase
   if (isBan) {
