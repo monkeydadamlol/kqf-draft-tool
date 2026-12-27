@@ -350,7 +350,7 @@ function attachVerdict(entry) {
 // Keep EVERY Flex / Ranked 5's game forever (they're the team record + calibration data) and cap
 // only the rest (MonkeyDAdam solo/normals/ARAM). The old flat 200 cap let solo games push team
 // games out: 18 team games were lost that way by Dec 2026 (restored from a backup).
-const OTHER_CAP = 300;
+const OTHER_CAP = 3000;   // 2026-12-27: raised so last season's Norms/Solo games are kept after the season switch
 function trimDrafts(arr) {
   let other = 0;
   for (let i = 0; i < arr.length; i++) {

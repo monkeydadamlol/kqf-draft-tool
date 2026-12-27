@@ -1647,6 +1647,35 @@ const SOLOQ_QUEUE = 420
 // queues. Ranked partial-stack games (Flex 440, Ranked 5's 710) stay saved, just not listed here.
 const RANKED_QUEUES = new Set([420, 440, 710])
 const inTabSlice = g => mainTab === 'soloq' ? g.q === SOLOQ_QUEUE : mainTab === 'adam' ? !RANKED_QUEUES.has(g.q) : true
+// ── NEW SEASON SPLIT (Adam 12/27) ─────────────────────────────────────────────
+// Every tab and the records on pick/ban cards show only games from the current season once it's
+// live. Nothing is deleted: older games stay saved (and backed up on disk), and the suggestion
+// engine still learns from them, with old games fading as new-season games come in.
+// The switch flips when the live game patch reaches 27.x (ddragon 17.x), not at a fixed midnight.
+// Boundary = 2h before the tool first saw 27.x, never earlier than SEASON_FLOOR. Override for
+// testing or correction: localStorage 'kqf_season27_start' = epoch ms (or remove it to undo).
+const SEASON_KEY = 'kqf_season27_start', SEASON_FLOOR = Date.parse('2027-01-05T20:00:00Z')
+function seasonStart() { try { const v = +localStorage.getItem(SEASON_KEY); return v > 0 ? v : null } catch { return null } }
+function inSeason(g) { const st = seasonStart(); if (!st) return true; return Date.parse((g && g.date) || 0) >= st }
+function seasonM(m) { if (!seasonStart()) return m || {}; const o = {}; for (const k in (m || {})) if (inSeason(m[k])) o[k] = m[k]; return o }
+function markSeasonLive(ddMajor) {
+  if (!(ddMajor >= 17) || seasonStart()) return false
+  try { localStorage.setItem(SEASON_KEY, String(Math.max(SEASON_FLOOR, Date.now() - 2 * 3600e3))) } catch { return false }
+  _sitIdx = null; _histCache = null; _capPoolCache = { key: null, val: null }
+  return true
+}
+async function pollSeason() {
+  try { const v = (await (await fetch('https://ddragon.leagueoflegends.com/api/versions.json')).json())[0]; if (markSeasonLive(+String(v).split('.')[0])) render() } catch {}
+}
+// Weight for an OLD-season game in learning: fades from 1 toward 0.2 as this mode gets ~60 new games.
+function oldSeasonWeight(nNew) { return Math.max(0.2, 1 - (nNew || 0) / 60) }
+function seasonBanner(el) {
+  const st = seasonStart(); if (!st || !el) return
+  const n = Object.values(seasonM(ingestGames()[modeKey()] || {})).filter(inTabSlice).length
+  const d = document.createElement('div'); d.className = 'st-note'; d.style.cssText = 'width:100%;margin:0 0 6px'
+  d.textContent = n ? `Season 2027 only: ${n} game${n === 1 ? '' : 's'} so far. Older games are saved and still help the suggestions.` : 'No games yet this season. Older games are saved and still help the suggestions.'
+  el.prepend(d)
+}
 // DUO PARTNER detection. Ranked Solo/Duo HIDES ally summoner names in champ select — except
 // your own premade party — so the single non-Adam name a captured q420 game carries IS the duo
 // partner (confirmed across every recorded solo game). Store picks are keyed by that name
@@ -1660,7 +1689,7 @@ function isKnownAcct(k) { return ADAM_KEYS.includes(k) || roster.some(p => p.nam
 // without the full five live in the adam store (q440); shown here as their own section, never
 // mixed into the full-roster Flex record, cards or stats above.
 function partialFlexHtml() {
-  const gs = Object.values(ingestGames().adam || {}).filter(g => g.q === 440).sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
+  const gs = Object.values(seasonM(ingestGames().adam || {})).filter(g => g.q === 440).sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
   if (!gs.length) return ''
   const wrCls = w => w >= 50 ? 'good' : 'bad'
   const card = (lbl, r) => { const wr = Math.round(r.w / r.g * 100); return `<div class="track-card"><div class="track-name" title="${esc(lbl)}">${esc(lbl)}</div><div class="track-rec"><b>${r.w}-${r.g - r.w}</b> <span class="${wrCls(wr)}">${wr}%</span> · ${r.g} game${r.g !== 1 ? 's' : ''}</div></div>` }
@@ -1831,12 +1860,15 @@ function matchHistoryPool(name) {
 let _capPoolCache = { key: null, val: null }
 function capturedPools() {
   const h = historyLoad()
-  const key = mainTab + ':' + h.length
+  const key = mainTab + ':' + h.length + ':' + (seasonStart() || 0)
   if (_capPoolCache.key === key) return _capPoolCache.val
   const out = {}
+  const nNew = seasonStart() ? h.filter(d => (d.mode || 'flex') === mainTab && (d.result === 'win' || d.result === 'loss') && inSeason(d)).length : 0
+  const oldW = oldSeasonWeight(nNew)
   for (const d of h) {
     if (d.result !== 'win' && d.result !== 'loss') continue
     if ((d.mode || 'flex') !== mainTab) continue                 // this mode's games only
+    const w = inSeason(d) ? 1 : oldW                             // new season: old games fade as new ones come in
     const our = d.ourSide || 'blue'
     const names = (d[our] && d[our].names) || [], picks = (d[our] && d[our].picks) || []
     for (let i = 0; i < 5; i++) {
@@ -1844,7 +1876,7 @@ function capturedPools() {
       const id = NAME_ID[pk]; if (!id) continue
       const pm = out[who] = out[who] || {}
       const a = pm[id] = pm[id] || { championId: id, games: 0, wins: 0 }
-      a.games++; if (d.result === 'win') a.wins++
+      a.games += w; if (d.result === 'win') a.wins += w
     }
   }
   for (const who in out) for (const id in out[who]) { const a = out[who][id]; a.winRate = a.games ? Math.round(a.wins / a.games * 100) : 0 }
@@ -1910,7 +1942,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-27.ctr2'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-27.season'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -2911,6 +2943,8 @@ async function init() {
     // ddragon numbering instead, which is why the two look different when scraping.
     const _dv = String(v).split('.')
     if (_dv.length >= 2 && +_dv[0]) PATCH = (+_dv[0] + 10) + '.' + _dv[1]
+    markSeasonLive(+_dv[0])                      // patch 27.x live → tabs switch to the new season
+    setInterval(pollSeason, 20 * 60e3)           // the page stays open for hours: keep checking
     const cr = await fetch(`https://ddragon.leagueoflegends.com/cdn/${v}/data/en_US/champion.json`)
     const raw = await cr.json()
     for (const [key, c] of Object.entries(raw.data)) {
@@ -3214,12 +3248,12 @@ function renderRoster() {
 
   if (mainTab === 'practice') { renderPracticeHistory(); return }   // sandbox — saved practice drafts
   // TRACKER view — games played & win rates from our saved roster games.
-  if (poolView === 'tracker') { renderTracker(el); return }
-  if (poolView === 'enemy') { renderEnemyTab(el); return }
+  if (poolView === 'tracker') { renderTracker(el); seasonBanner(el); return }
+  if (poolView === 'enemy') { renderEnemyTab(el); seasonBanner(el); return }
   if (poolView === 'scout') { renderScoutTab(el); return }
-  if (poolView === 'picksbans') { renderPicksBansTab(el); return }
-  if (poolView === 'adampicks') { renderAdamPicksTab(el); return }
-  if (poolView === 'stats') { renderStatsTab(el); return }
+  if (poolView === 'picksbans') { renderPicksBansTab(el); seasonBanner(el); return }
+  if (poolView === 'adampicks') { renderAdamPicksTab(el); seasonBanner(el); return }
+  if (poolView === 'stats') { renderStatsTab(el); seasonBanner(el); return }
 
   // Display in fixed role order (top→jungle→mid→adc→support); active players first, benched
   // after. Keep each card's ORIGINAL roster index for the click handlers.
@@ -3350,7 +3384,7 @@ function captureToGame(d) {
 // first — so captured games (e.g. Ranked 5's, before any Riot re-pull) show in the Tracker.
 function modeGames() {
   const s = ingestGames()
-  const m = s[modeKey()] || {}
+  const m = seasonM(s[modeKey()] || {})
   return Object.entries(m)
     .filter(([, g]) => inTabSlice(g))   // Solo Queue = the q420 slice of the adam bucket; Norms = its non-ranked slice
     .map(([id, g]) => ({ id, win: !!g.win, date: g.date, q: g.q, side: g.side, macro: g.macro, lossCause: g.lossCause, verdict: g.verdict, picks: g.picks || {}, bans: { our: g.bans || [], their: g.ebans || [] }, enemy: g.enemy || [] }))
@@ -3710,7 +3744,7 @@ function assignEnemyRoles(g, fix) {
 // PLAYED. Live games use the draft position; backfilled games use the manual fix above. Per mode.
 function renderEnemyTab(el) {
   const modeLbl = modeLabel()
-  const m = ingestGames()[modeKey()] || {}
+  const m = seasonM(ingestGames()[modeKey()] || {})
   const fix = enemyRoleFix()
   const byRole = { top: {}, jungle: {}, mid: {}, adc: {}, support: {}, other: {} }
   let gamesWithData = 0
@@ -3757,7 +3791,7 @@ function renderEnemyTab(el) {
 // ── Picks & Bans tab — our pick counts (per role) + ban counts for this mode. Forever-counting.
 function renderPicksBansTab(el) {
   const modeLbl = modeLabel()
-  const m = ingestGames()[modeKey()] || {}
+  const m = seasonM(ingestGames()[modeKey()] || {})
   const roleOf = {}; for (const p of roster) roleOf[p.name] = p.role
   const banCount = {}, pickByRole = { top: {}, jungle: {}, mid: {}, adc: {}, support: {}, other: {} }, allChamps = new Set()
   let games = 0
@@ -3810,7 +3844,7 @@ function renderPicksBansTab(el) {
 // (fresh start 7/3, fills live as games are played).
 function renderAdamPicksTab(el) {
   el.style.display = 'block'
-  const m = ingestGames().adam || {}
+  const m = seasonM(ingestGames().adam || {})
   const by = {}   // acct|modeLabel → { cid: { n, w } }
   let games = 0
   const soloq = mainTab === 'soloq'
@@ -3898,7 +3932,7 @@ const STAT_COLS = [['kda', 'KDA'], ['avgK', 'Avg&nbsp;Kills'], ['avgD', 'Avg&nbs
 function renderStatsTab(el) {
   el.style.display = 'block'
   const mode = modeKey(), modeLbl = modeLabel()
-  const m = ingestGames()[mode] || {}
+  const m = seasonM(ingestGames()[mode] || {})
   if (mode === 'adam') { renderAdamStats(el, m); return }
   const rec = {}
   for (const g of Object.values(m)) for (const k in (g.picks || {})) { const r = rec[k] = rec[k] || { g: 0, w: 0 }; r.g++; if (g.win) r.w++ }
@@ -5027,7 +5061,7 @@ function ingestGamesFresh() {
 // Per-player champ pool from the persistent store for the CURRENT mode (full-roster games only:
 // Riot pull + live captures). Powers the renamed Flex / Ranked 5's pool view.
 function storePool(nameKey, role) {
-  const s = ingestGames(), m = s[modeKey()] || {}, by = {}
+  const s = ingestGames(), m = seasonM(s[modeKey()] || {}), by = {}
   const riftOnly = g => !(mainTab === 'adam' && (ARAMISH_QUEUES.has(g.q) || RANKED_QUEUES.has(g.q)))   // Norms pool = Rift norms only
   const wantRole = role && ALL_ROLES.includes(role) ? role : null
   for (const g of Object.values(m)) {
@@ -5049,16 +5083,17 @@ function storePool(nameKey, role) {
 //   vs     — which of our champions beat specific enemy champions (learned counters)
 // Recomputed lazily and cached; invalidated whenever a draft is saved/deleted.
 let _histCache = null, _histCacheMode = null
-function historyStats() {
+function historyStats(seasonOnly = false) {
   // Mode-SEPARATED: the Flex tab learns from / analyses Flex games only, Ranked 5's from
   // Ranked 5's only (which is empty until that queue launches). Cache keyed by mode.
-  if (_histCache && _histCacheMode === mainTab) return _histCache
-  _histCacheMode = mainTab
+  if (_histCache && _histCacheMode === mainTab + ':' + !!seasonOnly) return _histCache
+  _histCacheMode = mainTab + ':' + !!seasonOnly
   const champ = {}, pair = {}, vs = {}, enemy = {}, enemyArch = {}, side = {}, enemyTiming = {}, enemyPair = {}, games = []
   const bump = (o, k, win) => { (o[k] = o[k] || { w:0, l:0 })[win ? 'w' : 'l']++ }
   for (const d of historyLoad()) {
     if (d.result !== 'win' && d.result !== 'loss') continue
     if ((d.mode || 'flex') !== mainTab) continue   // only this mode's games
+    if (seasonOnly && !inSeason(d)) continue
     const our = d.ourSide || 'blue', them = our === 'blue' ? 'red' : 'blue'
     const win = d.result === 'win'
     const ourP = (d[our]?.picks || []).filter(Boolean)
@@ -5083,7 +5118,7 @@ function historyStats() {
 // Enemy champions/archetypes our roster LOSES to (from saved + auto-captured games).
 // minGames filters noise. Returns sorted worst-first.
 function strugglesAgainst(minGames = 2) {
-  const S = historyStats()
+  const S = historyStats(true)   // records on ban cards: current season only
   const losing = (obj, key) => Object.entries(obj)
     .filter(([, r]) => r.w + r.l >= minGames && r.l > r.w)
     .map(([k, r]) => ({ [key]: k, w: r.w, l: r.l, lossRate: Math.round(r.l / (r.w + r.l) * 100) }))
@@ -5188,8 +5223,8 @@ const CLASH_BIAS_ON = (() => { try { return localStorage.getItem('kqf_clash_bias
 // How often WE banned each champion in this mode's recorded games — for 'never banned' ban reasons.
 let _banCountCache = { key: '', map: {} }
 function ourBanCounts() {
-  const m = ingestGames()[modeKey()] || {}
-  const key = mainTab + ':' + Object.keys(m).length
+  const m = seasonM(ingestGames()[modeKey()] || {})
+  const key = mainTab + ':' + Object.keys(m).length + ':' + (seasonStart() || 0)
   if (_banCountCache.key === key) return _banCountCache.map
   const map = {}
   for (const g of Object.values(m)) for (const id of (g.bans || [])) map[id] = (map[id] || 0) + 1
@@ -6789,7 +6824,7 @@ function sitIndex() {
   const idx = []
   const st = ingestGames()
   for (const k of Object.keys(st)) for (const g of Object.values(st[k] || {})) {
-    if (!g || g.win == null || ARAMISH_QUEUES.has(g.q)) continue
+    if (!g || g.win == null || ARAMISH_QUEUES.has(g.q) || !inSeason(g)) continue
     const picks = g.picks || {}, enemy = (g.enemy || []).map(e => +(e.cid || e)).filter(Boolean)
     idx.push({ win: !!g.win, picks, allies: Object.values(picks).map(Number), enemy })
   }
@@ -6805,7 +6840,7 @@ function sitRecords(champId, playerKey, allyIds, enemyIds) {
     for (const a of allyIds) if (a !== champId && g.allies.includes(+a)) { const r = wi[a] = wi[a] || [0, 0]; r[g.win ? 0 : 1]++ }
   }
   // Adam's solo matchup history from the Riot pull (laner records) adds to "vs".
-  if (pk === 'monkeydadam') for (const e of enemyIds) { const r = soloMatchupRec(champId, e); if (r && !(vs[e] && vs[e][0] + vs[e][1] >= r.g)) vs[e] = [r.w, r.l] }
+  if (pk === 'monkeydadam' && !seasonStart()) for (const e of enemyIds) { const r = soloMatchupRec(champId, e); if (r && !(vs[e] && vs[e][0] + vs[e][1] >= r.g)) vs[e] = [r.w, r.l] }
   const fmt = (o, word) => Object.entries(o).filter(([, r]) => r[0] + r[1] >= 2)
     .map(([id, r]) => { const n = r[0] + r[1], wr = r[0] / n; return [`${r[0]}-${r[1]} ${word} ${CHAMPS[id]?.name || '?'}`, wr >= 0.6 ? 'g' : wr <= 0.4 ? 'b' : 'i', Math.abs(wr - 0.5) * Math.min(n, 6)] })
     .sort((a, b) => b[2] - a[2])
@@ -7896,7 +7931,7 @@ function renderComp() {
       if (histBits.length) inner += `<div class="wc-item">📚 ${histBits.join(' · ')}</div>`
       if (p.timing === 'scaling' && e.timing === 'early') {
         let sum = 0, n = 0
-        for (const g of Object.values(ingestGames()[modeKey()] || {})) if (g.macro && g.macro.gd14 != null) { sum += g.macro.gd14; n++ }
+        for (const g of Object.values(seasonM(ingestGames()[modeKey()] || {}))) if (g.macro && g.macro.gd14 != null) { sum += g.macro.gd14; n++ }
         const gd = n >= 3 ? ` (our recorded games average <b>${sum >= 0 ? '+' : ''}${(sum / n / 1000).toFixed(1)}k</b> @14 — plan for it)` : ''
         inner += `<div class="wc-item" style="color:var(--gray-l)" title="In your recorded team games, ahead at 14 won 74%, behind won 28%.">⏳ They spike first: don't give up early plates and first tower${gd ? ' ·' + gd.replace(/ — plan for it\)/, ')') : ''}.</div>`
       }
