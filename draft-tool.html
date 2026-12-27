@@ -1902,7 +1902,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-26.top'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-27.vids'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6198,7 +6198,7 @@ function soloBoardHtml() {
   if (!best.length) return `<div class="wc-block b"><div class="wc-lbl">Your best in ${soloRole.toUpperCase()}</div><div class="wc-item">No champs with 3+ games in this role. Suggestions will use autofill-safe picks.</div></div>`
   const rows = best.map(e => {
     const c = CHAMPS[e.championId], d = (champStats(c.id) || {})[soloRole] || {}, bs = blindSafety(c.id, soloRole), pc = patchChange(c.id)
-    const tag = bs.hardCounters >= 3 ? '<span style="color:#E87A65">counterpick only</span>' : bs.score >= 0.55 ? '<span style="color:var(--green)">blind-safe</span>' : 'fine blind'
+    const tag = (soloRole === 'top' && c.name === "K'Sante") ? '<span style="color:var(--green)">your default blind (ban Garen)</span>' : bs.hardCounters >= 3 ? '<span style="color:#E87A65">counterpick only</span>' : bs.score >= 0.55 ? '<span style="color:var(--green)">blind-safe</span>' : 'fine blind'
     const pk = pc && pc.kind
     const chip = pk ? ` <span style="color:${pk === 'nerf' ? '#E87A65' : pk === 'buff' ? 'var(--green)' : 'var(--gray-l)'}">${pk === 'nerf' ? 'nerfed' : pk === 'buff' ? 'buffed' : 'changed'} ${pc.patch}</span>` : ''
     return `<div class="wc-item"><b>${esc(c.name)}</b> · ${tag}${chip}</div>`
@@ -6211,22 +6211,37 @@ function soloBoardHtml() {
 const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs']   // 2026-12-22: Ashe dropped
 // TOP (secondary role): Mundo, Ryze and Malphite are his easiest/best; the rest he plays by what fits the draft
 // and the enemy top, so the lane matchup carries extra weight here.
-const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion', 'Volibear', 'Kled', 'Trundle']   // 2026-12-23: small pool on purpose (dropped Ornn, Nasus, Renekton, Mordekaiser, Yorick, Gwen); 2026-12-26: added Volibear, Kled, Trundle
+// 2026-12-27 (Adam): climb pool = K'Sante (default blind), Malphite, Mundo, Ryze. Sion/Trundle/Voli only in Norms/Flex. Kled dropped.
+const TOP_SOLOQ = ["K'Sante", 'Malphite', 'Dr. Mundo', 'Ryze']
+const TOP_POOL = ["K'Sante", 'Malphite', 'Dr. Mundo', 'Ryze', 'Sion', 'Trundle', 'Volibear']   // 2026-12-23: small pool on purpose (dropped Ornn, Nasus, Renekton, Mordekaiser, Yorick, Gwen); 2026-12-26: added Volibear, Kled, Trundle
 const TOP_LEARNING = new Set([])   // still learning: suggested when the draft fits, flagged
-const SOLO_POOLS = { adc: ADC_POOL, top: TOP_POOL }
+const SOLO_POOLS = { adc: ADC_POOL, get top() { return mainTab === 'soloq' ? TOP_SOLOQ : TOP_POOL } }
 function inDeclaredPool(name) { return isAdamish() && (SOLO_POOLS[soloRole] || []).includes(name) }
 const TOP_TANKS = new Set(['Dr. Mundo', "K'Sante", 'Malphite', 'Ornn', 'Sion', 'Volibear'])
 const TOP_AP = new Set(['Ryze', 'Mordekaiser', 'Malphite', 'Gwen'])
 function topRules(name, x, laneWr) {
   let adj = 0; const why = []
   const add = (v, t) => { adj += v; if (t) why.push(t) }
-  if (!TOP_POOL.includes(name)) return { adj: -0.12, why }
+  if (!SOLO_POOLS.top.includes(name)) return { adj: -0.12, why }
   add(0.04)
-  if (name === 'Dr. Mundo' || name === 'Ryze' || name === 'Malphite') add(0.05, 'One of your easiest tops.')
+  // Per-champ jobs (Adam 12/27) + matchup lists (1King video, U.GG/Lolalytics Emerald+, patch 26.24)
+  const eTopN = x.eTop ? CHAMPS[x.eTop]?.name : null
+  const eAP = [...x.enemyNames].filter(n => n && NAME_ID[n] && CHAMPS[NAME_ID[n]] && dmgType(CHAMPS[NAME_ID[n]]) === 'AP').length
+  const TOP_MU = {
+    "K'Sante": { good: ['Volibear'], bad: ['Kayle', 'Garen', 'Vayne', 'Gwen', 'Fiora', 'Poppy'] },
+    'Malphite': { good: ['Vayne', 'Tryndamere', 'Jayce', 'Irelia', 'Trundle', 'Pantheon', 'Fiora', 'Riven', 'Sett', 'Jax'], bad: ['Dr. Mundo', 'Ornn', 'Mordekaiser', 'Vladimir', 'Shen', 'Sion'] },
+    'Dr. Mundo': { good: ['Jayce', 'Malphite', 'Kennen', 'Renekton', 'Pantheon', 'Jax', "Cho'Gath", 'Darius'], bad: ['Gwen', 'Vayne', 'Aatrox', 'Yone'] },
+    'Ryze': { good: ['Rumble', 'Teemo'], bad: [] },
+  }[name]
+  if (TOP_MU && eTopN && TOP_MU.good.includes(eTopN)) add(0.12, `${name} is a good pick into ${eTopN}.`)
+  if (TOP_MU && eTopN && TOP_MU.bad.includes(eTopN)) add(-0.18, `${eTopN} beats ${name}: pick something else.`)
+  if (name === "K'Sante" && x.blind) add(0.30, "Your default blind: K'Sante holds most lanes. Ban Garen if you can.")
+  if (name === 'Dr. Mundo' && eAP >= 3 && !(TOP_MU && TOP_MU.bad.includes(eTopN))) add(0.10, 'Their team is AP-heavy: Mundo shrugs it off.')
+  if (name === 'Ryze' && x.allyN >= 2 && x.allyFront === 0) add(-0.05, 'Your team has no frontline yet: a tank top is safer than Ryze.')
   if (TOP_LEARNING.has(name)) add(-0.03, 'Still learning this one: good pick when the draft fits, but your comfort picks are safer.')
   // Blind (enemy top not locked): he doesn't want to blind a champ with hard counters, so
   // rank by how few hard counters it has this patch rather than by comfort alone.
-  if (x.blind) { const bs = blindSafety(NAME_ID[name], 'top'); add((bs.score - 0.5) * 0.3, bs.score >= 0.65 ? 'Safe to blind: few hard counters this patch.' : bs.score < 0.4 ? 'Risky blind: has hard counters. Better saved for a counterpick.' : '') }
+  if (x.blind && name !== "K'Sante") { const bs = blindSafety(NAME_ID[name], 'top'); add((bs.score - 0.5) * 0.3, bs.score >= 0.65 ? 'Safe to blind: few hard counters this patch.' : bs.score < 0.4 ? 'Risky blind: has hard counters. Better saved for a counterpick.' : '') }
   if (laneWr != null) add((laneWr - 50) * 0.012)   // he picks top by matchup: lean on the lane number
   if (x.allyN >= 2 && x.allyFront === 0 && TOP_TANKS.has(name)) add(0.10, 'Your team has no frontline yet: you be the tank.')
   if (x.allyN >= 3 && x.allyAP === 0 && TOP_AP.has(name)) add(0.10, 'Your team has no AP yet: this gives magic damage.')
@@ -6264,6 +6279,19 @@ function adcContext(allyPicks, enemyPicks) {
     eTop: enemyPicks.find(id => champRoles(id).has('top')),
     blind: soloRole === 'top' ? !enemyPicks.some(id => champRoles(id).has('top')) : (!allySup && !eAdcId && !eSupId) }
 }
+const ADC_DUO_WR = { 'Yunara|Braum': 56.2, 'Jinx|Braum': 55.6, 'Jinx|Leona': 53.9, 'Jinx|Thresh': 53.9, 'Xayah|Rakan': 53.6, 'Miss Fortune|Leona': 53.2,
+  'Miss Fortune|Thresh': 53.1, 'Yunara|Lulu': 50.5, 'Miss Fortune|Seraphine': 49.2, 'Yunara|Nami': 47.5, 'Ezreal|Nautilus': 44.1 }
+// BOT LANE TYPE (video findings 12/27): kill / team fight lanes beat scaling lanes (~55%, GM+); the rest ~even.
+const LANE_SCALERS = new Set(['Jinx', "Kai'Sa", 'Aphelios', 'Smolder', 'Vayne', 'Yunara', 'Twitch', "Kog'Maw", 'Zeri', 'Aurelion Sol'])
+const POKE_ADCS = new Set(['Ezreal', 'Varus', 'Caitlyn', 'Jhin', 'Ziggs', 'Corki', 'Ashe'])
+function botLaneType(adcId, supId) {
+  const a = CHAMPS[adcId]?.name, sN = CHAMPS[supId]?.name; if (!a || !sN) return null
+  const eng = ENGAGE.has(+supId) || HOOK_SUPPORTS.has(sN) || supportClass(sN) === 'engage', sc = LANE_SCALERS.has(a)
+  if (eng) return sc ? 'team fight' : 'kill'
+  if (POKE_ADCS.has(a)) return 'poke'
+  if (supportClass(sN) === 'enchanter' && !sc) return 'bully'
+  return sc ? 'scaling' : null
+}
 function adcRules(name, x) {
   let adj = 0; const why = []
   const add = (v, t) => { adj += v; if (t) why.push(t) }
@@ -6282,10 +6310,12 @@ function adcRules(name, x) {
       if (x.allySup && ROAM_OR_WEAK_EARLY_SUPPORTS.has(x.allySup)) add(-0.06, `Hard lane with a ${x.allySup} who may not hold early.`)
       break
     case 'Xayah':
+      add(-0.03)   // Adam 12/27: backup, not a main
       if (x.eDive >= 2) add(0.22, 'Their dive can reach your backline: Xayah R dodges it and roots them.')
       break
-    case 'Ziggs':
-      if (x.allyN >= 3 && x.allyAP === 0) add(0.26, 'Your team has no AP yet: Ziggs gives magic damage and scales.')
+    case 'Ziggs':   // Adam 12/27: when we need AP AND they aren't tanky
+      if (x.enemyTanks >= 2) add(-0.15, 'They\'re tanky: Ziggs falls off into tanks; Yunara or Jinx shred them better.')
+      else if (x.allyN >= 3 && x.allyAP === 0) add(0.26, 'Your team has no AP yet and they\'re squishy: Ziggs gives magic damage and scales.')
       break
     case 'Yunara':
       add(0.08, 'One of your best right now.')
@@ -6302,6 +6332,9 @@ function adcRules(name, x) {
       break
   }
   if (x.allySup === 'Nautilus' || x.allySup === 'Leona') if (ADC_POOL.includes(name)) add(0.02)
+  // DUO TABLE (lolstats.gg bot-synergy, Platinum+, patch 26.24): your ADC with this support.
+  const dw = x.allySup && ADC_DUO_WR[name + '|' + x.allySup]
+  if (dw) { add((dw - 50) * 0.015, dw >= 53 ? `${name} + ${x.allySup} is one of the best duos (${dw}%).` : dw <= 48 ? `${name} + ${x.allySup} is a weak duo (${dw}%).` : '') }
   // PICK BY SUPPORT CLASS (2026-12-23, Tonirel/BBC ADC drafting): hover-check the support, then
   // enchanter -> scaling carry, engage -> all-in follow-up, mage/poke -> range + poke.
   const sc = supportClass(x.allySup)
@@ -6420,7 +6453,7 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
     let safety = null
     if (soloPure) {
       const bs2 = blindSafety(c.id, soloRole)
-      if (!laner && bs2.hardCounters >= 3) safety = { t: '⚠ counterpick-only', c: '#E87A65' }
+      if (!laner && bs2.hardCounters >= 3 && !(soloRole === 'top' && c.name === "K'Sante")) safety = { t: '⚠ counterpick-only', c: '#E87A65' }
       else if (m.score < 0.35 && (m.pr || 0) > 8 && !inDeclaredPool(c.name)) safety = { t: '🃏 trap card', c: '#E8B465' }
       else if (boomIds.has(c.id)) safety = { t: '🎢 boom-bust', c: '#E8B465' }   // B4: your own variance says coin-flip
       if (!safety && ccS && ccS.executionCost === 'high' && (e ? e.games || 0 : 0) < 8 && !inDeclaredPool(c.name)) safety = { t: '🔒 needs mastery', c: '#E87A65' }
@@ -6447,7 +6480,12 @@ function getSoloSuggestions(allyPicks, enemyPicks, used) {
   list.sort((a, b) => b.score - a.score)
   assignRelativeVerdicts(list)
   if (list.length) list[0].best = true
-  return { picks: list.slice(0, 8), bans: isAdamish() ? (soloRole === 'adc' ? adcBans(pool, used) : soloBans(pool, used)) : [], roles: [soloRole] }
+  let bans = isAdamish() ? (soloRole === 'adc' ? adcBans(pool, used) : soloBans(pool, used)) : []
+  if (isAdamish() && soloRole === 'top' && SOLO_POOLS.top.includes("K'Sante") && !used.has(NAME_ID['Garen']) && !laner) {
+    bans = bans.filter(b => CHAMPS[b.id]?.name !== 'Garen')
+    bans.unshift({ id: NAME_ID['Garen'], score: 99, sub: "beats K'Sante, your usual blind", reason: "Ban: Garen beats K'Sante (57%, Emerald+ 26.24), your usual blind top." })
+  }
+  return { picks: list.slice(0, 8), bans: bans.slice(0, 8), roles: [soloRole] }
 }
 
 // ARAM / Arena / URF suggestions (MonkeyDAdam tab): no lanes to win — rank every champ by
@@ -7961,6 +7999,13 @@ function yourLaneHtml() {
       const mp = pushPower(me), op = pushPower(opp)
       if (mp >= 0.8 && op <= 0.5) L.push('⇧ You have push: shove first, then roam or take drag/herald priority.')
       else if (op >= 0.8 && mp <= 0.5) L.push('⇩ They have push: catch waves near your tower, don’t fight for priority.')
+    }
+  }
+  if (bot) {
+    const ot = botLaneType(champInRole(mySide, 'adc'), champInRole(mySide, 'support')), et = botLaneType(champInRole(es, 'adc'), champInRole(es, 'support'))
+    if (ot && et) {
+      const early = t => t === 'kill' || t === 'team fight'
+      L.push(`🧩 Your ${ot} lane vs their ${et} lane` + (early(ot) && et === 'scaling' ? ': you have the edge, press before they scale.' : early(et) && ot === 'scaling' ? ': they have the edge early, survive and out-scale.' : '.'))
     }
   }
   if (role === 'adc') {
