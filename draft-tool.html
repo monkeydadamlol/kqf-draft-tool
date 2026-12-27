@@ -1902,7 +1902,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-23.fill'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2026-12-26.top'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -6211,7 +6211,7 @@ function soloBoardHtml() {
 const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs']   // 2026-12-22: Ashe dropped
 // TOP (secondary role): Mundo, Ryze and Malphite are his easiest/best; the rest he plays by what fits the draft
 // and the enemy top, so the lane matchup carries extra weight here.
-const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion']   // 2026-12-23: small pool on purpose (dropped Ornn, Nasus, Renekton, Mordekaiser, Yorick, Gwen, Volibear)
+const TOP_POOL = ['Dr. Mundo', 'Ryze', 'Malphite', "K'Sante", 'Sion', 'Volibear', 'Kled', 'Trundle']   // 2026-12-23: small pool on purpose (dropped Ornn, Nasus, Renekton, Mordekaiser, Yorick, Gwen); 2026-12-26: added Volibear, Kled, Trundle
 const TOP_LEARNING = new Set([])   // still learning: suggested when the draft fits, flagged
 const SOLO_POOLS = { adc: ADC_POOL, top: TOP_POOL }
 function inDeclaredPool(name) { return isAdamish() && (SOLO_POOLS[soloRole] || []).includes(name) }
@@ -6234,6 +6234,7 @@ function topRules(name, x, laneWr) {
   if (name === 'Malphite' && x.blind) add(-0.06, 'Don\'t blind Malphite: a Sylas or bad matchup can auto-lose it.')
   if (name === 'Malphite' && x.enemyAD >= 3) add(0.12, 'Their team is mostly AD: Malphite stacks armor and shuts them down.')
   if (name === 'Gwen' && x.enemyTanks >= 2) add(0.12, 'Their team is tanky: Gwen shreds tanks.')
+  if (name === 'Trundle' && x.enemyTanks >= 2) add(0.10, 'Their team is tanky: Trundle ult steals their tank\'s armor and HP.')
   if ((name === 'Mordekaiser' || name === 'Ryze') && x.enemyTanks >= 3) add(0.06, 'Their team is tanky: you deal with tanks well.')
   return { adj, why }
 }
