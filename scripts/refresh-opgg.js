@@ -58,13 +58,20 @@ function parsePool(html) {
   const out = [], seen = new Set();
   const re = /"match_up_stats":/g; let m;
   while ((m = re.exec(u))) {
-    const head = u.slice(Math.max(0, m.index - 800), m.index);
-    const hm = [...head.matchAll(/\{"id":(\d+),"play":(\d+),"win":(\d+),"lose":(\d+),"win_rate":([\d.]+)/g)];
-    if (!hm.length) continue;
-    const x = hm[hm.length - 1], id = +x[1];
+    const head = u.slice(Math.max(0, m.index - 1500), m.index);
+    // Old layout: {"id":N,"play":N,"win":N,"lose":N,"win_rate":X ...; Dec 2026 layout: {"win":N,"lose":N,"win_rate":X,... "id":N,"play":N, ...
+    const old = [...head.matchAll(/\{"id":(\d+),"play":(\d+),"win":(\d+),"lose":(\d+),"win_rate":([\d.]+)/g)].pop();
+    let id, games, wins, wr;
+    if (old) { id = +old[1]; games = +old[2]; wins = +old[3]; wr = +old[5] }
+    else {
+      const wl = [...head.matchAll(/\{"win":(\d+),"lose":(\d+),"win_rate":([\d.]+)/g)].pop()
+      const ip = [...head.matchAll(/"id":(\d+),"play":(\d+)/g)].pop()
+      if (!wl || !ip || ip.index < wl.index) continue
+      id = +ip[1]; games = +ip[2]; wins = +wl[1]; wr = +wl[3]
+    }
     if (id <= 0 || seen.has(id)) continue;
     seen.add(id);
-    out.push({ championId: id, games: +x[2], wins: +x[3], winRate: Math.round(+x[5]) });
+    out.push({ championId: id, games, wins, winRate: Math.round(wr) });
   }
   return out.sort((a, b) => b.games - a.games);
 }
@@ -135,7 +142,8 @@ async function main() {
   // true roles), tier and RANK in the role. stats[name][role] = {wr,pr,roleRate,tier,rank}.
   const stats = {};
   const ROLES = ['top', 'jungle', 'mid', 'adc', 'support'];
-  const STAT_RE = /"name":"([^"]+)","image_url":"[^"]*","positionName":"[^"]+","positionWinRate":([\d.]+),"positionPickRate":([\d.]+),"positionBanRate":[\d.]+,"positionRoleRate":([\d.]+),"positionTierData":\{[^}]*\},"positionTier":(\d+),"positionRank":(\d+)/g;
+  // Dec 2026: op.gg dropped positionRoleRate (now optional); roleRate is rebuilt below from the per-role pick rates.
+  const STAT_RE = /"name":"([^"]+)","image_url":"[^"]*","positionName":"[^"]+","positionWinRate":([\d.]+),"positionPickRate":([\d.]+),"positionBanRate":[\d.]+,(?:"positionRoleRate":([\d.]+),)?"positionTierData":\{[^}]*\},"positionTier":(\d+),"positionRank":(\d+)/g;
   for (const role of ROLES) {
     const h = await getText(`https://op.gg/lol/champions?position=${role}&tier=${TIER}`);
     if (!h) continue;
@@ -143,9 +151,15 @@ async function main() {
     while ((m = STAT_RE.exec(u))) {
       const name = m[1];
       (stats[name] = stats[name] || {})[role] = {
-        wr: +m[2], pr: +m[3], roleRate: +(+m[4]).toFixed(3), tier: +m[5], rank: +m[6],
+        wr: +m[2], pr: +m[3], roleRate: m[4] != null ? +(+m[4]).toFixed(3) : null, tier: +m[5], rank: +m[6],
       };
     }
+  }
+  // Role rate = share of the champ's games in each role. Each role page has about the same number of
+  // games, so a role's pick rate is proportional to games played there.
+  for (const name in stats) {
+    const rs = stats[name], tot = Object.values(rs).reduce((a, r) => a + (r.pr || 0), 0)
+    for (const r in rs) if (rs[r].roleRate == null) rs[r].roleRate = tot ? +(rs[r].pr / tot).toFixed(3) : 0
   }
 
   // ── itero.gg champ_table (DIAMOND+): phase strength, damage profile, tankiness,
