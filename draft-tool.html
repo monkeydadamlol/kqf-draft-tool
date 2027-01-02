@@ -1942,7 +1942,7 @@ function rosterDataAgeHours() {
   const g = window.ROSTER_DATA && window.ROSTER_DATA.generated
   return g ? (Date.now() - new Date(g).getTime()) / 36e5 : Infinity
 }
-const APP_BUILD = '2026-12-27.season'   // bumped on each change — confirms you're not on a cached old page
+const APP_BUILD = '2027-01-01.r5adc'   // bumped on each change — confirms you're not on a cached old page
 function openRiotKeyModal() {
   const age = rosterDataAgeHours()
   const ageTxt = age === Infinity ? 'has never been pulled' : `is ${Math.round(age)}h old`
@@ -5631,6 +5631,8 @@ function computeSuggestions() {
         if (adj > bestAdj) { bestAdj = adj; m = metaForRole(c.id, r); role = r; fit = fr }
       }
       if (rolePrefTier(c.id, role)) fit = Math.max(fit, 0.9)   // honor the vouch — no off-role penalty
+      // Ranked 5's (Adam 1/1/27): when Adam is our ADC, only suggest his five ADCs; best fit for the game wins.
+      if (isOurs && mainTab === 'ranked5' && role === 'adc' && adamIsR5Adc() && !RANKED5_ADC.includes(c.name)) continue
       // Familiarity is ROLE-SCOPED: only the player who plays THIS role counts, so
       // a support's pool can't recommend a champ for mid. Dropped for enemy preds.
       const fam = isOurs ? bestFamiliarity(c.id, role) : { score: 0, player: null, entry: null }
@@ -6259,6 +6261,8 @@ function soloBoardHtml() {
 // ── ADAM'S ADC POOL RULES (his own words, 2026-12-14) ───────────────────────────────────
 // Pool in his order: MF, Jinx, Yunara, Xayah, Ezreal, Ziggs, Ashe. Each rule adds a nudge and a
 // reason line; other ADCs can still surface as "off-pool" when they're clearly strong right then.
+const RANKED5_ADC = ['Jinx', 'Miss Fortune', 'Xayah', 'Ezreal', 'Yunara']
+function adamIsR5Adc() { const a = roster.find(p => p.name === 'monkeydadam'); return !!(a && a.active !== false && a.role === 'adc') }
 const ADC_POOL = ['Miss Fortune', 'Jinx', 'Yunara', 'Xayah', 'Ezreal', 'Ziggs']   // 2026-12-22: Ashe dropped
 // TOP (secondary role): Mundo, Ryze and Malphite are his easiest/best; the rest he plays by what fits the draft
 // and the enemy top, so the lane matchup carries extra weight here.
