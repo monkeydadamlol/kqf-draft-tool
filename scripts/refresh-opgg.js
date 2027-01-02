@@ -20,7 +20,7 @@ const LIMIT = parseInt(process.argv[2] || '0', 10);
 // DIAMOND+ table. op.gg's default (no tier) is Emerald+.
 const TIER = 'diamond_plus';
 
-const COUNTER_RE = /\{"play":(\d+),"win":(\d+),"win_rate":([\d.]+),"champion":\{"image_url":"[^"]*","name":"([^"]*)","key":"([^"]*)"\}\}/g;
+const COUNTER_RE = /\{"play":(\d+),"win":(\d+),"win_rate":([\d.]+),"champion":\{"image_url":"[^"]*","name":"([^"]*)","key":"([^"]*)"(?:,"id":\d+)?\}\}/g;   // Jan 2027: op.gg added an optional champion id
 const SYN_RE = /"play":(\d+),"synergy_position":"([^"]*)","win_rate":([\d.]+),"pick_rate":[\d.]+,"synergy_champion_name":"([^"]*)"/g;
 
 const slugFor = (id) => ({ MonkeyKing: 'monkeyking', Nunu: 'nunu' }[id] || id.toLowerCase());
